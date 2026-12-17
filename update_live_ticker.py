@@ -30,11 +30,17 @@ def main() -> None:
         if not title or not url or re.search(r"notice|admit card|notification|disclaimer", title, re.I):
             continue
         clean_title = re.sub(r"\s+-\s+[^-]+$", "", title).strip()
+        now_utc = datetime.datetime.now(datetime.timezone.utc)
         try:
             dt = email.utils.parsedate_to_datetime(pub)
-            ts = dt.astimezone(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=datetime.timezone.utc)
+            dt_utc = dt.astimezone(datetime.timezone.utc)
+            if dt_utc > now_utc:
+                dt_utc = now_utc
+            ts = dt_utc.isoformat().replace("+00:00", "Z")
         except Exception:
-            ts = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+            ts = now_utc.isoformat().replace("+00:00", "Z")
         items.append({"title": clean_title, "url": url, "timestamp": ts})
         if len(items) >= 20:
             break
