@@ -13,7 +13,9 @@ OUT_FILE = pathlib.Path(__file__).resolve().parent / "live_updates.json"
 
 
 def _norm(text: str) -> str:
-    return re.sub(r"\s+", " ", re.sub(r"[^\w\s\u0900-\u097F]", "", text or "").lower()).strip()
+    # Compare headline content only: case, whitespace, and punctuation do not
+    # distinguish two entries. isalnum() keeps letters and digits across scripts.
+    return "".join(ch for ch in (text or "").casefold() if ch.isalnum())
 
 
 def main() -> None:
@@ -52,13 +54,7 @@ def main() -> None:
             existing = []
 
     seen_titles = {_norm(x.get("title", "")) for x in existing}
-    seen_urls = {x.get("url", "") for x in existing}
-    fresh = [x for x in items if _norm(x["title"]) not in seen_titles and x["url"] not in seen_urls]
-
-    if not fresh and existing:
-        print("[LIVE_TICKER] No new headlines.")
-        return
-
+    fresh = [x for x in items if _norm(x["title"]) and _norm(x["title"]) not in seen_titles]
     raw_merged = sorted(fresh + existing, key=lambda x: x.get("timestamp", ""), reverse=True)
     deduped, seen_norm = [], set()
     for it in raw_merged:
@@ -67,7 +63,9 @@ def main() -> None:
             seen_norm.add(nt)
             deduped.append(it)
     merged = deduped[:10]
-    OUT_FILE.write_text(json.dumps(merged, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    serialized = json.dumps(merged, indent=2, ensure_ascii=False) + "\n"
+    if not OUT_FILE.is_file() or OUT_FILE.read_text(encoding="utf-8") != serialized:
+        OUT_FILE.write_text(serialized, encoding="utf-8")
     print(f"[LIVE_TICKER] Updated {OUT_FILE.name} with {len(fresh)} new headlines (total {len(merged)}).")
 
 
