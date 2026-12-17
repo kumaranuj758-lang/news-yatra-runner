@@ -20,13 +20,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
         with:
-          node-version: '22'
+          python-version: '3.11'
 
       - name: Update live_updates.json
-        run: node update_live_ticker.js
+        run: python update_live_ticker.py
 
       - name: Commit and push if changed
         run: |
