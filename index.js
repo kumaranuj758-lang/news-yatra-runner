@@ -58,9 +58,9 @@ async function main() {
   const freshCandidates = trending.filter((item) => !publishedLinks.has(item.link));
 
   console.log(`[Fetch] Found ${freshCandidates.length} fresh trending stories.`);
-  const toPublish = freshCandidates.slice(0, CONFIG.MAX_POSTS_PER_RUN);
-
-  for (const item of toPublish) {
+  let publishedCount = 0;
+  for (const item of freshCandidates) {
+    if (publishedCount >= CONFIG.MAX_POSTS_PER_RUN) break;
     try {
       console.log(`\n[Process] "${item.title}" (${item.source}, velocity: ${Math.round(item.velocity)}/min)`);
       const facts = await gatherFactsFromGoogleNews(item.title);
@@ -140,6 +140,7 @@ async function main() {
         publishedAt: new Date().toISOString()
       });
       savePublishedLog(publishedLog);
+      publishedCount += 1;
     } catch (err) {
       console.error(`[Error] Failed processing "${item.title}":`, err.message);
     }
