@@ -6,8 +6,8 @@ on:
   workflow_dispatch: # Manual trigger ke liye
 
 concurrency:
-  group: hourly-news-publisher
-  cancel-in-progress: true
+  group: news-yatra-main-writer
+  cancel-in-progress: false
 
 jobs:
   publish-news:

@@ -6,8 +6,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: live-news-ticker
-  cancel-in-progress: true
+  group: news-yatra-main-writer
+  cancel-in-progress: false
 
 jobs:
   update-ticker:
