@@ -35,7 +35,7 @@ def main() -> None:
             dt = email.utils.parsedate_to_datetime(pub)
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=datetime.timezone.utc)
-            if (now_utc - dt.astimezone(datetime.timezone.utc)).total_seconds() > 3600:
+            if (now_utc - dt.astimezone(datetime.timezone.utc)).total_seconds() > 10800:
                 continue
         except Exception:
             pass
@@ -59,7 +59,7 @@ def main() -> None:
         print("[LIVE_TICKER] No new headlines.")
         return
 
-    merged = (fresh + existing)[:10]
+    merged = sorted(fresh + existing, key=lambda x: x.get("timestamp", ""), reverse=True)[:10]
     OUT_FILE.write_text(json.dumps(merged, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"[LIVE_TICKER] Updated {OUT_FILE.name} with {len(fresh)} new headlines (total {len(merged)}).")
 
