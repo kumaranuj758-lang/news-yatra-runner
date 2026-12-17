@@ -35,12 +35,11 @@ def main() -> None:
             dt = email.utils.parsedate_to_datetime(pub)
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=datetime.timezone.utc)
-            dt_utc = dt.astimezone(datetime.timezone.utc)
-            if dt_utc > now_utc:
-                dt_utc = now_utc
-            ts = dt_utc.isoformat().replace("+00:00", "Z")
+            if (now_utc - dt.astimezone(datetime.timezone.utc)).total_seconds() > 3600:
+                continue
         except Exception:
-            ts = now_utc.isoformat().replace("+00:00", "Z")
+            pass
+        ts = now_utc.isoformat().replace("+00:00", "Z")
         items.append({"title": clean_title, "url": url, "timestamp": ts})
         if len(items) >= 20:
             break
