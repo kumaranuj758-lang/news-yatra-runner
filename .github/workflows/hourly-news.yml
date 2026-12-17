@@ -52,7 +52,9 @@ jobs:
           if [ -f published_log.json ]; then
             git config --local user.email "action@github.com"
             git config --local user.name "GitHub Action"
-            git add published_log.json assets/images/ data/market.json
+            git add published_log.json
+            [ -d assets/images ] && git add assets/images/ || true
+            [ -f data/market.json ] && git add data/market.json || true
             git diff --staged --quiet || git commit -m "Update published_log.json [skip ci]"
             git push
           fi
