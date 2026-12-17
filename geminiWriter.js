@@ -139,9 +139,15 @@ ${factsText || 'मुख्य शीर्षक के आधार पर �
           })
         });
         if (res.ok) {
-          data = await res.json();
-          console.log(`[AI_ROUTER] OK via key#${ki + 1} / ${model}`);
-          break;
+          const cand = await res.json();
+          const hasText = cand?.candidates?.[0]?.content?.parts?.some((p) => p.text && p.text.trim());
+          if (hasText) {
+            data = cand;
+            console.log(`[AI_ROUTER] OK via key#${ki + 1} / ${model}`);
+            break;
+          }
+          console.warn(`[AI_ROUTER_FAILOVER] key#${ki + 1} / ${model} -> empty response`);
+          continue;
         }
         lastErr = `Gemini API error (${res.status}) on key#${ki + 1} / ${model}: ${await res.text()}`;
         console.warn(`[AI_ROUTER_FAILOVER] key#${ki + 1} / ${model} -> HTTP ${res.status}`);
