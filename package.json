@@ -1,0 +1,17 @@
+{
+  "name": "hindi-viral-news-portal",
+  "version": "1.0.0",
+  "description": "Automated Hindi Viral News Portal for Google Blogger",
+  "main": "index.js",
+  "type": "module",
+  "scripts": {
+    "start": "node admin-server.js",
+    "bot": "node index.js",
+    "auth": "node index.js --auth-only"
+  },
+  "dependencies": {
+    "googleapis": "^144.0.0",
+    "rss-parser": "^3.13.0",
+    "sharp": "^0.33.5"
+  }
+}

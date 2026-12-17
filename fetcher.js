@@ -1,0 +1,180 @@
+import Parser from 'rss-parser';
+import { CONFIG } from './config.js';
+
+const parser = new Parser({
+  customFields: {
+    item: [
+      ['media:group', 'mediaGroup'],
+      ['media:content', 'mediaContent'],
+      ['media:thumbnail', 'mediaThumbnail'],
+      ['enclosure', 'enclosure'],
+      ['yt:videoId', 'videoId']
+    ]
+  }
+});
+
+function extractRssImage(entry) {
+  const mc = entry.mediaContent;
+  if (Array.isArray(mc) && mc[0]?.$?.url) return mc[0].$.url;
+  if (mc?.$?.url) return mc.$.url;
+  const mt = entry.mediaThumbnail;
+  if (Array.isArray(mt) && mt[0]?.$?.url) return mt[0].$.url;
+  if (mt?.$?.url) return mt.$.url;
+  if (entry.enclosure?.url && /\.(jpe?g|png|webp)/i.test(entry.enclosure.url)) return entry.enclosure.url;
+  const html = entry['content:encoded'] || entry.content || '';
+  const m = html.match(/<img[^>]+src=["']([^"']+)["']/i);
+  return m ? m[1] : null;
+}
+
+/**
+ * Extract view count from YouTube RSS media:group -> media:community -> media:statistics
+ */
+function extractViews(item) {
+  try {
+    const stats = item.mediaGroup?.['media:community']?.[0]?.['media:statistics']?.[0]?.['$'];
+    return stats?.views ? parseInt(stats.views, 10) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Calculate viral velocity (views per minute since publication)
+ */
+function calculateVelocity(views, pubDateStr) {
+  const pubTime = new Date(pubDateStr).getTime();
+  const ageMinutes = Math.max(1, (Date.now() - pubTime) / 60000);
+  return views / ageMinutes;
+}
+
+/**
+ * Fetch trending videos from YouTube channel Uploads Playlist RSS feeds
+ */
+async function fetchYouTubeTrending(cutoffTime) {
+  const items = [];
+  for (const ch of CONFIG.YOUTUBE_PLAYLISTS) {
+    const url = `https://www.youtube.com/feeds/videos.xml?playlist_id=${ch.playlistId}`;
+    try {
+      const feed = await parser.parseURL(url);
+      for (const entry of feed.items || []) {
+        const pubTime = new Date(entry.pubDate || entry.isoDate).getTime();
+        if (pubTime >= cutoffTime) {
+          const views = extractViews(entry);
+          items.push({
+            source: ch.name,
+            type: 'youtube',
+            title: entry.title,
+            link: entry.link,
+            pubDate: entry.pubDate || entry.isoDate,
+            views,
+            velocity: calculateVelocity(views, entry.pubDate || entry.isoDate),
+            thumbnail: entry.videoId
+              ? `https://i.ytimg.com/vi/${entry.videoId}/maxresdefault.jpg`
+              : null
+          });
+        }
+      }
+    } catch (err) {
+      console.warn(`[YouTube] Failed to fetch ${ch.name}:`, err.message);
+    }
+  }
+  return items;
+}
+
+/**
+ * Fetch recent headlines from Google News Hindi RSS
+ */
+async function fetchGoogleNewsTrending(cutoffTime) {
+  const items = [];
+  try {
+    const feed = await parser.parseURL(CONFIG.GOOGLE_NEWS_RSS);
+    for (const entry of feed.items || []) {
+      const pubTime = new Date(entry.pubDate || entry.isoDate).getTime();
+      if (pubTime >= cutoffTime) {
+        items.push({
+          source: 'Google News',
+          type: 'rss',
+          title: entry.title,
+          link: entry.link,
+          pubDate: entry.pubDate || entry.isoDate,
+          views: 0,
+          velocity: 100, // baseline priority for fresh Google News items
+          snippet: entry.contentSnippet || entry.content || '',
+          sourceImageUrl: extractRssImage(entry)
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('[Google News] Failed to fetch RSS:', err.message);
+  }
+  return items;
+}
+
+/**
+ * Search Google News RSS for a specific keyword/headline to gather facts
+ */
+export async function gatherFactsFromGoogleNews(query) {
+  const cleanQuery = query.replace(/[^\p{L}\p{N}\s]/gu, ' ').trim().split(/\s+/).slice(0, 8).join(' ');
+  const searchUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(cleanQuery)}&hl=hi&gl=IN&ceid=IN:hi`;
+  try {
+    const feed = await parser.parseURL(searchUrl);
+    const facts = (feed.items || []).slice(0, 5).map((item, idx) => {
+      return `${idx + 1}. ${item.title} (${item.pubDate || ''})\n   ${item.contentSnippet || ''}`;
+    });
+    return facts.join('\n');
+  } catch (err) {
+    console.warn('[Facts] Google News search failed:', err.message);
+    return '';
+  }
+}
+
+/**
+ * Get top viral news candidates from the last N hours
+ */
+export async function getTrendingNews() {
+  const cutoffTime = Date.now() - CONFIG.LOOKBACK_HOURS * 3600 * 1000;
+  const [ytItems, gnItems] = await Promise.all([
+    fetchYouTubeTrending(cutoffTime),
+    fetchGoogleNewsTrending(cutoffTime)
+  ]);
+
+  const combined = [...ytItems, ...gnItems];
+  // Sort by viral velocity descending
+  combined.sort((a, b) => b.velocity - a.velocity);
+  return combined;
+}
+
+export const CATEGORY_FEEDS = {
+  'खेल': 'https://news.google.com/rss/search?q=Cricket+OR+IPL+OR+Team+India+OR+Sports&hl=hi&gl=IN&ceid=IN:hi',
+  'मनोरंजन': 'https://news.google.com/rss/search?q=Bollywood+OR+OTT+OR+Cinema+OR+Entertainment&hl=hi&gl=IN&ceid=IN:hi',
+  'गैजेट्स': 'https://news.google.com/rss/search?q=Smartphone+OR+Laptop+OR+Gadgets+OR+AI+Tools&hl=hi&gl=IN&ceid=IN:hi',
+  'बिज़नेस': 'https://news.google.com/rss/search?q=Business+OR+Economy+OR+Share+Market+OR+Startup&hl=hi&gl=IN&ceid=IN:hi',
+  'सरकारी योजनाएं': 'https://news.google.com/rss/search?q=Sarkari+Yojana+OR+PM+Kisan+OR+Awas+Yojana&hl=hi&gl=IN&ceid=IN:hi',
+  'नौकरी और रिजल्ट': 'https://news.google.com/rss/search?q=Sarkari+Naukri+OR+Admit+Card+OR+Result+OR+Vacancy&hl=hi&gl=IN&ceid=IN:hi',
+  'राज्य': 'https://news.google.com/rss/search?q=Jharkhand+OR+Bihar+OR+UP+OR+Rajasthan+News&hl=hi&gl=IN&ceid=IN:hi',
+  'देश': 'https://news.google.com/rss/search?q=India+National+News+OR+Parliament+OR+Supreme+Court&hl=hi&gl=IN&ceid=IN:hi',
+  'विदेश': 'https://news.google.com/rss/search?q=World+News+OR+International+News+India&hl=hi&gl=IN&ceid=IN:hi',
+  'धर्म': 'https://news.google.com/rss/search?q=Rashifal+OR+Dharm+OR+Festival+OR+Mandir+OR+Vastu&hl=hi&gl=IN&ceid=IN:hi'
+};
+
+export async function fetchTrendingByCategory(category) {
+  const url = CATEGORY_FEEDS[category] || CONFIG.GOOGLE_NEWS_RSS;
+  try {
+    const feed = await parser.parseURL(url);
+    return (feed.items || []).slice(0, 10).map((entry) => ({
+      source: `Google News (${category})`,
+      type: 'rss',
+      category,
+      title: entry.title,
+      link: entry.link,
+      pubDate: entry.pubDate || entry.isoDate,
+      views: 0,
+      velocity: 100,
+      snippet: entry.contentSnippet || entry.content || '',
+      sourceImageUrl: extractRssImage(entry)
+    }));
+  } catch (err) {
+    console.warn(`[Category Fetch] Failed for ${category}:`, err.message);
+    return [];
+  }
+}

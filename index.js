@@ -1,0 +1,154 @@
+import fs from 'fs';
+import { CONFIG } from './config.js';
+import { getTrendingNews, gatherFactsFromGoogleNews, fetchTrendingByCategory } from './fetcher.js';
+import { generateHindiArticle, enforceSingleCategory } from './geminiWriter.js';
+import { getBloggerClient, publishToBlogger, buildArticleHtml } from './bloggerPublisher.js';
+import { fetchRecentUsedImages, fetchFourTierImage, fetchEntityPhoto, generateSafeEditorialGraphic } from './imageHandler.js';
+import { runEditorialApprovalLoop } from './editorialGate.js';
+import { inspectBeforePublish } from './qualityInspector.js';
+import { verifyAndSelfHealLivePost } from './liveVerifier.js';
+import { publishToFacebook } from './facebookPublisher.js';
+import { updateMarketJson } from './marketUpdater.js';
+
+function loadPublishedLog() {
+  if (!fs.existsSync(CONFIG.PUBLISHED_LOG_PATH)) return [];
+  try {
+    return JSON.parse(fs.readFileSync(CONFIG.PUBLISHED_LOG_PATH, 'utf8'));
+  } catch {
+    return [];
+  }
+}
+
+function savePublishedLog(log) {
+  fs.writeFileSync(CONFIG.PUBLISHED_LOG_PATH, JSON.stringify(log.slice(-500), null, 2));
+}
+
+async function main() {
+  const authOnly = process.argv.includes('--auth-only');
+  console.log(`[${new Date().toLocaleString()}] Starting Hindi Viral News Portal...`);
+
+  const blogger = await getBloggerClient();
+  if (authOnly) {
+    console.log('[Auth] Authentication complete. Exiting (--auth-only).');
+    return;
+  }
+
+  await updateMarketJson();
+
+  const publishedLog = loadPublishedLog();
+  const isManualRun = process.env.FORCE_RUN === 'true';
+  if (!isManualRun && publishedLog.length > 0) {
+    const lastPublishedAt = new Date(publishedLog[publishedLog.length - 1].publishedAt).getTime();
+    const diffMinutes = (Date.now() - lastPublishedAt) / 60000;
+    if (diffMinutes < 30) {
+      console.log(`[Cooldown] Last post was ${Math.round(diffMinutes)} min ago (< 30 min). Skipping scheduled run.`);
+      return;
+    }
+  }
+  const publishedLinks = new Set(publishedLog.map((x) => x.link));
+
+  const recentRes = await blogger.posts.list({ blogId: CONFIG.BLOG_ID, maxResults: 6, status: 'LIVE' });
+  const recentLabels = new Set((recentRes.data.items || []).slice(0, 5).flatMap((p) => p.labels || []));
+  const rotationOrder = ['खेल', 'मनोरंजन', 'गैजेट्स', 'बिज़नेस', 'सरकारी योजनाएं', 'नौकरी और रिजल्ट', 'राज्य', 'देश', 'धर्म', 'विदेश'];
+  const targetCategory = rotationOrder.find((c) => !recentLabels.has(c)) || rotationOrder[0];
+
+  console.log(`[Rotation] Target category: ${targetCategory} (recent labels: ${Array.from(recentLabels).join(', ')})`);
+  const catStories = await fetchTrendingByCategory(targetCategory);
+  const trending = catStories.length ? catStories : await getTrendingNews();
+  const freshCandidates = trending.filter((item) => !publishedLinks.has(item.link));
+
+  console.log(`[Fetch] Found ${freshCandidates.length} fresh trending stories.`);
+  const toPublish = freshCandidates.slice(0, CONFIG.MAX_POSTS_PER_RUN);
+
+  for (const item of toPublish) {
+    try {
+      console.log(`\n[Process] "${item.title}" (${item.source}, velocity: ${Math.round(item.velocity)}/min)`);
+      const facts = await gatherFactsFromGoogleNews(item.title);
+      const article = await generateHindiArticle(item, facts);
+      if (article.skip) {
+        console.log(`[Skipped - AdSense Policy] "${item.title}" (${article.reason})`);
+        continue;
+      }
+      const verifiedCat = enforceSingleCategory(article.headline, article.lead, article.primaryCategory || targetCategory);
+      const history = await fetchRecentUsedImages(blogger);
+      let imgResult = await fetchFourTierImage({
+        sourceUrl: item.link,
+        sourceImageUrl: item.sourceImageUrl || item.thumbnail || '',
+        title: article.headline,
+        verifiedWikipediaEntity: article.verifiedWikipediaEntity,
+        imageSearchQueries: article.imageSearchQueries,
+        category: verifiedCat
+      }, history, 'ny');
+      let imageUrl = imgResult.url;
+
+      const entityPhotos = [];
+      for (const ent of article.entities || []) {
+        const ep = await fetchEntityPhoto(ent, history);
+        if (ep) entityPhotos.push(ep);
+      }
+
+      // Closed-Loop Auto-Correction & Gemini Approval Pipeline
+      const gateResult = await runEditorialApprovalLoop({
+        headline: article.headline,
+        articleText: `${article.lead} ${(article.sections || []).map((s) => `${s.heading} ${s.body}`).join(' ')}`,
+        category: verifiedCat,
+        imageUrl,
+        fetchReplacementImage: async (feedbackHint, cat) => fetchFourTierImage({
+          sourceUrl: item.link,
+          sourceImageUrl: item.sourceImageUrl || item.thumbnail || '',
+          title: article.headline,
+          verifiedWikipediaEntity: article.verifiedWikipediaEntity,
+          imageSearchQueries: article.imageSearchQueries,
+          category: cat,
+          feedbackHint
+        }, history),
+        generateSafeGraphic: generateSafeEditorialGraphic
+      });
+
+      article.source = item.source || 'Google News';
+      imageUrl = gateResult.imageUrl;
+      article.primaryCategory = gateResult.category;
+      article.regionLabel = gateResult.category;
+      article.categoryLabels = [gateResult.category];
+
+      const previewHtml = buildArticleHtml(article, imageUrl, entityPhotos);
+      const check = await inspectBeforePublish({
+        imageUrl,
+        htmlContent: previewHtml,
+        title: article.headline,
+        labels: [gateResult.category]
+      });
+      if (!check.ok) {
+        console.warn(`[Inspector] Rejected (${check.reason}). Applying Safe Editorial Graphic...`);
+        imageUrl = await generateSafeEditorialGraphic({ title: article.headline, category: gateResult.category });
+      }
+
+      const post = await publishToBlogger(blogger, article, imageUrl, entityPhotos);
+      console.log(`[Published] ${post.url} | Single Category: ${gateResult.category} | Gate: ${gateResult.tier} (${gateResult.attempts} attempts)`);
+      await verifyAndSelfHealLivePost(blogger, post, imageUrl);
+
+      try {
+        const fbRes = await publishToFacebook(article, imageUrl);
+        if (fbRes?.id) console.log(`[Facebook] Published photo post ID: ${fbRes.id}`);
+      } catch (fbErr) {
+        console.warn(`[Facebook] Failed:`, fbErr.message);
+      }
+      publishedLog.push({
+        link: item.link,
+        title: article.headline,
+        postUrl: post.url,
+        publishedAt: new Date().toISOString()
+      });
+      savePublishedLog(publishedLog);
+    } catch (err) {
+      console.error(`[Error] Failed processing "${item.title}":`, err.message);
+    }
+  }
+
+  console.log('\n[Done] Run completed.');
+}
+
+main().catch((err) => {
+  console.error('[Fatal]', err.message);
+  process.exit(1);
+});
