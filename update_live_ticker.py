@@ -59,7 +59,14 @@ def main() -> None:
         print("[LIVE_TICKER] No new headlines.")
         return
 
-    merged = sorted(fresh + existing, key=lambda x: x.get("timestamp", ""), reverse=True)[:10]
+    raw_merged = sorted(fresh + existing, key=lambda x: x.get("timestamp", ""), reverse=True)
+    deduped, seen_norm = [], set()
+    for it in raw_merged:
+        nt = _norm(it.get("title", ""))
+        if nt and nt not in seen_norm:
+            seen_norm.add(nt)
+            deduped.append(it)
+    merged = deduped[:10]
     OUT_FILE.write_text(json.dumps(merged, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"[LIVE_TICKER] Updated {OUT_FILE.name} with {len(fresh)} new headlines (total {len(merged)}).")
 
