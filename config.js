@@ -3,7 +3,7 @@ export const CONFIG = {
   GEMINI_API_KEY: process.env.GEMINI_API_KEY || '',
   GEMINI_MODEL: 'gemini-3.5-flash-lite',
   MAX_POSTS_PER_RUN: 1,
-  LOOKBACK_HOURS: 1,
+  LOOKBACK_HOURS: 6,
   // YouTube Uploads Playlist IDs (UU + channel ID without UC)
   YOUTUBE_PLAYLISTS: [
     { name: 'Aaj Tak', playlistId: 'UUt4t-jeY85JegMlZ-E5UWtA' },
