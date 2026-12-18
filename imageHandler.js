@@ -41,6 +41,8 @@ function escapeXml(value = '') {
 
 function deriveHindiHook(title = '', category = '') {
   const text = String(title || '');
+  if (/(aryan\s+khan|आर्यन\s+खान)/i.test(text)) return 'आर्यन खान की पहली सीरीज़';
+  if (/(shah\s+rukh\s+khan|शाहरुख\s+खान|शाह\s+रुख\s+खान)/i.test(text)) return 'शाहरुख खान पर सबकी नज़र';
   if (/मोदी/.test(text) && /राहुल गांधी/.test(text)) return 'मोदी बनाम राहुल गांधी';
   if (/मोदी/.test(text) && /(ट्रेन|रेल|उद्घाटन)/.test(text)) return 'मोदी ने ट्रेन को हरी झंडी';
   if (/(virat|kohli|विराट|कोहली)/i.test(text) && /(cricket|odi|वनडे|क्रिकेट|भारत|india)/i.test(text)) return 'कोहली पर रहेंगी सबकी नज़रें';
@@ -66,8 +68,14 @@ function isBlockedImageUrl(value = '') {
   }
 }
 
+function safeImageHost(value = '') {
+  try { return new URL(value).hostname.toLowerCase(); } catch { return 'invalid-url'; }
+}
+
 function fallbackSubjects(title = '', category = '') {
   const text = String(title).toLowerCase();
+  if (/(aryan\s+khan|आर्यन\s+खान)/i.test(text)) return ['Aryan Khan', 'Shah Rukh Khan'];
+  if (/(shah\s+rukh\s+khan|शाहरुख\s+खान|शाह\s+रुख\s+खान)/i.test(text)) return ['Shah Rukh Khan', 'Aryan Khan'];
   if (/(\bind\b|india|भारत)/i.test(text) && /(\bsl\b|sri lanka|श्रीलंका)/i.test(text) && /(odi|वनडे|क्रिकेट|cricket)/i.test(text)) {
     const subjects = [];
     if (/(virat|kohli|विराट|कोहली)/i.test(text)) subjects.push('Virat Kohli India cricket');
@@ -84,8 +92,12 @@ function fallbackSubjects(title = '', category = '') {
 }
 
 function normalizeVisualPlan(plan = {}, { title = '', category = '' } = {}) {
-  const mode = ['versus', 'event_single', 'topic'].includes(plan.mode)
-    ? plan.mode
+  const isAryanKhanEntertainmentStory = /(aryan\s+khan|आर्यन\s+खान)/i.test(String(title))
+    && !(/\bvs\b|बनाम|के बीच|मुकाबला|टक्कर|विवाद/i.test(String(title)));
+  const mode = isAryanKhanEntertainmentStory
+    ? 'topic'
+    : ['versus', 'event_single', 'topic'].includes(plan.mode)
+      ? plan.mode
     : (/\bvs\b|बनाम|के बीच|मुकाबला|टक्कर|विवाद|तीखी वार|तकरार/.test(String(title).toLowerCase())
       ? 'versus'
       : (/(करते हुए|उद्घाटन|शुरुआत|लॉन्च|लोकार्पण|inaugurat|launching|opening)/i.test(String(title)) ? 'event_single' : 'topic'));
@@ -339,10 +351,23 @@ async function toOptimizedDataUri(buf) {
 }
 
 async function downloadValidImageBuffer(url, ua = BROWSER_UA, metaTitle = '', registry = null) {
-  if (!url || isBlockedImageUrl(url) || BAD_IMG_URL.test(url) || NEGATIVE_BLOCKLIST.test(url) || NEGATIVE_BLOCKLIST.test(metaTitle)) {
+  const host = safeImageHost(url);
+  if (!url) {
+    console.info('[Thumbnail][Image] download=rejected reason=empty-url.');
     return null;
   }
-  if (registry && isImageDuplicate(registry, url)) return null;
+  if (isBlockedImageUrl(url)) {
+    console.info(`[Thumbnail][Image] download=rejected host=${host} reason=blocked-domain.`);
+    return null;
+  }
+  if (BAD_IMG_URL.test(url) || NEGATIVE_BLOCKLIST.test(url) || NEGATIVE_BLOCKLIST.test(metaTitle)) {
+    console.info(`[Thumbnail][Image] download=rejected host=${host} reason=blocked-image-marker.`);
+    return null;
+  }
+  if (registry && isImageDuplicate(registry, url)) {
+    console.info(`[Thumbnail][Image] download=rejected host=${host} reason=already-used.`);
+    return null;
+  }
 
   try {
     const res = await fetch(url, {
@@ -354,18 +379,38 @@ async function downloadValidImageBuffer(url, ua = BROWSER_UA, metaTitle = '', re
       redirect: 'follow',
       signal: AbortSignal.timeout(10000)
     });
-    if (!res.ok) return null;
-    if (isBlockedImageUrl(res.url)) return null;
+    if (!res.ok) {
+      console.info(`[Thumbnail][Image] download=failed host=${host} status=${res.status}.`);
+      return null;
+    }
+    if (isBlockedImageUrl(res.url)) {
+      console.info(`[Thumbnail][Image] download=rejected host=${safeImageHost(res.url)} reason=blocked-redirect.`);
+      return null;
+    }
     const ct = (res.headers.get('content-type') || '').toLowerCase();
-    if (ct && !ct.includes('image/') && !ct.includes('octet-stream')) return null;
+    if (ct && !ct.includes('image/') && !ct.includes('octet-stream')) {
+      console.info(`[Thumbnail][Image] download=rejected host=${host} reason=content-type-${ct.split(';')[0]}.`);
+      return null;
+    }
     const buf = Buffer.from(await res.arrayBuffer());
-    if (!isValidImageMagicBytes(buf)) return null;
-    if (registry && isImageDuplicate(registry, url, buf)) return null;
+    if (!isValidImageMagicBytes(buf)) {
+      console.info(`[Thumbnail][Image] download=rejected host=${host} reason=invalid-image-bytes.`);
+      return null;
+    }
+    if (registry && isImageDuplicate(registry, url, buf)) {
+      console.info(`[Thumbnail][Image] download=rejected host=${host} reason=duplicate-image.`);
+      return null;
+    }
 
     const meta = await sharp(buf).metadata().catch(() => null);
-    if (!meta?.width || !meta?.height || meta.width < 600 || meta.height < 600) return null;
+    if (!meta?.width || !meta?.height || meta.width < 600 || meta.height < 600) {
+      console.info(`[Thumbnail][Image] download=rejected host=${host} reason=below-600px size=${meta?.width || 0}x${meta?.height || 0}.`);
+      return null;
+    }
+    console.info(`[Thumbnail][Image] download=ok host=${host} size=${meta.width}x${meta.height}.`);
     return { buf, mime: detectMime(buf) };
-  } catch {
+  } catch (error) {
+    console.info(`[Thumbnail][Image] download=failed host=${host} error=${error?.name || 'Error'}.`);
     return null;
   }
 }
@@ -446,7 +491,10 @@ async function searchBingImages(query, max = 5) {
       headers: { 'User-Agent': BROWSER_UA, 'Accept-Language': 'en-US,en;q=0.9' },
       signal: AbortSignal.timeout(9000)
     });
-    if (!res.ok) return [];
+    if (!res.ok) {
+      console.warn(`[Thumbnail][Search] provider=bing status=${res.status} query="${query}".`);
+      return [];
+    }
     const html = await res.text();
     const results = [];
     const murlRe = /murl&quot;:&quot;(https?:\/\/[^&]+?)&quot;/gi;
@@ -457,8 +505,10 @@ async function searchBingImages(query, max = 5) {
         results.push({ url: imgUrl, title: `Bing: ${query}` });
       }
     }
+    console.info(`[Thumbnail][Search] provider=bing query="${query}" candidates=${results.length}.`);
     return results;
-  } catch {
+  } catch (error) {
+    console.warn(`[Thumbnail][Search] provider=bing query="${query}" error=${error?.name || 'Error'}.`);
     return [];
   }
 }
@@ -467,7 +517,10 @@ async function searchWikimediaCommons(query, maxPerQuery = 15) {
   const apiUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(query)}&gsrlimit=${maxPerQuery}&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=1600&format=json`;
   try {
     const res = await fetch(apiUrl, { headers: { 'User-Agent': BOT_UA }, signal: AbortSignal.timeout(9000) });
-    if (!res.ok) return [];
+    if (!res.ok) {
+      console.warn(`[Thumbnail][Search] provider=wikimedia status=${res.status} query="${query}".`);
+      return [];
+    }
     const json = await res.json();
     const pages = Object.values(json.query?.pages || {});
     const results = [];
@@ -483,8 +536,10 @@ async function searchWikimediaCommons(query, maxPerQuery = 15) {
       const candidateUrl = info.thumburl || info.url;
       if (candidateUrl) results.push({ url: candidateUrl, title: p.title });
     }
+    console.info(`[Thumbnail][Search] provider=wikimedia query="${query}" candidates=${results.length}.`);
     return results;
-  } catch {
+  } catch (error) {
+    console.warn(`[Thumbnail][Search] provider=wikimedia query="${query}" error=${error?.name || 'Error'}.`);
     return [];
   }
 }
@@ -505,11 +560,14 @@ async function fetchWikipediaPageImage(entityTitle) {
   }
 }
 
-async function verifyImageWithGeminiVision(buf, mime, headline) {
+async function verifyImageWithGeminiVision(buf, mime, headline, { allowOnApiError = false } = {}) {
   const prompt = `Is this a real news/editorial photograph relevant to these subjects and this headline: ${headline}? Reply YES only if the image visibly depicts the named person, team, venue, location, or event in the headline. Reply NO if it is a meme, quote graphic, text poster, cartoon, illustration, screenshot, reaction image, unrelated animal/object/person, or unrelated cricket image. Reply with exactly YES or NO and no explanation.`;
   const visionKeys = configuredGeminiKeys();
-  if (!visionKeys.length) return { approved: false, reason: 'Gemini Vision unavailable; image rejected safely' };
-  const models = ['gemini-2.5-flash', 'gemini-2.0-flash', CONFIG.GEMINI_MODEL];
+  if (!visionKeys.length) {
+    console.warn(`[Thumbnail][Vision] API unavailable; ${allowOnApiError ? 'allowing trusted editorial candidate' : 'rejecting unverified web candidate'}.`);
+    return { approved: allowOnApiError, reason: 'Gemini Vision unavailable' };
+  }
+  const models = Array.from(new Set([CONFIG.GEMINI_MODEL, 'gemini-2.5-flash', 'gemini-2.0-flash']));
   const b64 = buf.toString('base64');
 
   for (const visionKey of visionKeys) for (const model of models) {
@@ -527,20 +585,31 @@ async function verifyImageWithGeminiVision(buf, mime, headline) {
         }
       );
       if (res.status === 429 || res.status === 503) {
+        console.warn(`[Thumbnail][Vision] rate_limit_or_unavailable status=${res.status} model=${model}; trying fallback model.`);
         await new Promise((r) => setTimeout(r, 1500));
         continue;
       }
-      if (!res.ok) continue;
+      if (!res.ok) {
+        console.warn(`[Thumbnail][Vision] api_error status=${res.status} model=${model}; trying fallback model.`);
+        continue;
+      }
       const data = await res.json();
       const reply = (data.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
-      if (!reply) continue;
-      const approved = /^YES$/i.test(reply);
-      return { approved, reason: approved ? 'Gemini Vision approved relevant editorial photo' : 'Gemini Vision rejected candidate' };
-    } catch {
-      // try next model
+      if (/^\s*yes\b/i.test(reply)) {
+        console.info(`[Thumbnail][Vision] verdict=YES model=${model}.`);
+        return { approved: true, reason: 'Gemini Vision approved relevant editorial photo' };
+      }
+      if (/^\s*no\b/i.test(reply)) {
+        console.info(`[Thumbnail][Vision] verdict=NO model=${model}.`);
+        return { approved: false, reason: 'Gemini Vision rejected candidate' };
+      }
+      console.warn(`[Thumbnail][Vision] invalid_response model=${model}; trying fallback model.`);
+    } catch (error) {
+      console.warn(`[Thumbnail][Vision] request_error model=${model} type=${error?.name || 'Error'}; trying fallback model.`);
     }
   }
-  return { approved: false, reason: 'Gemini Vision did not return a valid YES; candidate rejected safely' };
+  console.warn(`[Thumbnail][Vision] no_valid_verdict; ${allowOnApiError ? 'allowing trusted editorial candidate' : 'rejecting unverified web candidate'}.`);
+  return { approved: allowOnApiError, reason: 'Gemini Vision did not return a clear verdict' };
 }
 
 async function imageFingerprint(buf) {
@@ -639,46 +708,75 @@ export async function fetchContextMatchedRealPhoto(
   const photos = [];
   const seenUrls = new Set();
   const downloadedImages = new Map();
-  const maxVisionChecks = 4;
+  const maxVisionChecks = 8;
+  const maxSourceVisionChecks = 2;
   let visionChecks = 0;
+  let sourceVisionChecks = 0;
 
   const tryImage = async (url, label, query = '') => {
-    if (!url || photos.length >= targetCount || visionChecks >= maxVisionChecks || seenUrls.has(url) || isBlockedImageUrl(url) || BAD_IMG_URL.test(url)) return;
+    const host = safeImageHost(url);
+    if (!url || photos.length >= targetCount || visionChecks >= maxVisionChecks || seenUrls.has(url)) return;
+    if (isBlockedImageUrl(url)) {
+      console.info(`[Thumbnail][Candidate] rejected source=${label} host=${host} reason=blocked-domain.`);
+      return;
+    }
+    if (BAD_IMG_URL.test(url)) {
+      console.info(`[Thumbnail][Candidate] rejected source=${label} host=${host} reason=bad-image-marker.`);
+      return;
+    }
     seenUrls.add(url);
     const isSourceImage = label === 'Article OG/RSS image';
-    if (!isSourceImage && !searchTitleMatchesSubject(label, query)) return;
+    if (!isSourceImage && !searchTitleMatchesSubject(label, query)) {
+      console.info(`[Thumbnail][Candidate] rejected source=${label} host=${host} reason=search-title-mismatch query="${query}".`);
+      return;
+    }
     let dl = downloadedImages.get(url);
     if (dl === undefined) {
       dl = await downloadValidImageBuffer(url, BROWSER_UA, label, registry);
       downloadedImages.set(url, dl || null);
     }
-    if (!dl) return;
+    if (!dl) {
+      console.info(`[Thumbnail][Candidate] rejected source=${label} host=${host} reason=download-filter.`);
+      return;
+    }
     visionChecks++;
+    if (isSourceImage) sourceVisionChecks++;
     const visionTarget = [title, query].filter(Boolean).join(' | ');
-    const verdict = await verifyImageWithGeminiVision(dl.buf, dl.mime, visionTarget);
-    if (!verdict.approved) return;
+    const isWikimediaEditorial = /(^|\.)wikimedia\.org$/i.test(host);
+    const verdict = await verifyImageWithGeminiVision(dl.buf, dl.mime, visionTarget, {
+      allowOnApiError: isSourceImage || isWikimediaEditorial
+    });
+    if (!verdict.approved) {
+      console.info(`[Thumbnail][Candidate] rejected source=${label} host=${host} reason=${verdict.reason}.`);
+      return;
+    }
     const fingerprint = await imageFingerprint(dl.buf);
     if (photos.some((photo) => fingerprintsMatch(photo.fingerprint, fingerprint))) {
+      console.info(`[Thumbnail][Candidate] rejected source=${label} host=${host} reason=duplicate-image.`);
       return;
     }
     photos.push({ buf: dl.buf, url, label, fingerprint });
+    console.info(`[Thumbnail][Candidate] accepted source=${label} host=${host} vision=${verdict.reason}.`);
   };
 
   // Prefer the article's own RSS/OG/press image before searching for replacement imagery.
   const articleImages = [];
   if (sourceImageUrl) articleImages.push(sourceImageUrl);
   if (sourceUrl) articleImages.push(...await extractArticleImages(sourceUrl));
+  console.info(`[Thumbnail][Source] article_image_candidates=${new Set(articleImages).size}.`);
   for (const url of Array.from(new Set(articleImages))) {
+    if (sourceVisionChecks >= maxSourceVisionChecks) break;
     const query = plan.subjects[photos.length] || plan.subjects[0] || '';
     await tryImage(url, 'Article OG/RSS image', query);
-    if (photos.length >= targetCount || visionChecks >= maxVisionChecks) break;
+    if (photos.length >= targetCount || visionChecks >= maxVisionChecks || sourceVisionChecks >= maxSourceVisionChecks) break;
   }
 
   // Google News RSS publisher links are a second source-article image path, before image search.
   if (photos.length < targetCount && visionChecks < maxVisionChecks) {
     for (const hit of await searchGoogleNewsArticleImages(title)) {
+      if (sourceVisionChecks >= maxSourceVisionChecks) break;
       await tryImage(hit.url, 'Article OG/RSS image', plan.subjects[photos.length] || plan.subjects[0] || '');
-      if (photos.length >= targetCount || visionChecks >= maxVisionChecks) break;
+      if (photos.length >= targetCount || visionChecks >= maxVisionChecks || sourceVisionChecks >= maxSourceVisionChecks) break;
     }
   }
 
@@ -687,30 +785,41 @@ export async function fetchContextMatchedRealPhoto(
   const targetText = `${title} ${summary}`;
   const deterministicSubjects = fallbackSubjects(targetText, category);
   const isIndiaSriLankaOdi = /(\bind\b|india|भारत)/i.test(targetText) && /(\bsl\b|sri lanka|श्रीलंका)/i.test(targetText) && /(odi|वनडे|क्रिकेट|cricket)/i.test(targetText);
-  const subjects = Array.from(new Set(isIndiaSriLankaOdi
+  const isAryanKhanStory = /(aryan\s+khan|आर्यन\s+खान)/i.test(targetText);
+  const subjects = Array.from(new Set(isIndiaSriLankaOdi || isAryanKhanStory
     ? deterministicSubjects
     : [...plan.subjects, ...deterministicSubjects]));
   for (const subject of subjects) {
     if (photos.length >= targetCount || visionChecks >= maxVisionChecks) break;
-    for (let attempt = 0; attempt < 2 && photos.length < targetCount; attempt++) {
+    const subjectChecksStart = visionChecks;
+    for (let attempt = 0; attempt < 2 && photos.length < targetCount && visionChecks - subjectChecksStart < 3; attempt++) {
       if (attempt) await new Promise((resolve) => setTimeout(resolve, 350));
       const commons = await searchWikimediaCommons(subject, 12);
       for (const hit of commons) {
         await tryImage(hit.url, hit.title, subject);
-        if (photos.length >= targetCount || visionChecks >= maxVisionChecks) break;
+        if (photos.length >= targetCount || visionChecks >= maxVisionChecks || visionChecks - subjectChecksStart >= 3) break;
       }
-      if (photos.length >= targetCount || visionChecks >= maxVisionChecks) break;
+      if (photos.length >= targetCount || visionChecks >= maxVisionChecks || visionChecks - subjectChecksStart >= 3) break;
+      const wikipediaImage = await fetchWikipediaPageImage(subject);
+      if (wikipediaImage) {
+        console.info(`[Thumbnail][Search] provider=wikipedia-entity query="${subject}" candidate=1.`);
+        await tryImage(wikipediaImage, `Wikipedia: ${subject}`, subject);
+      } else {
+        console.info(`[Thumbnail][Search] provider=wikipedia-entity query="${subject}" candidates=0.`);
+      }
+      if (photos.length >= targetCount || visionChecks >= maxVisionChecks || visionChecks - subjectChecksStart >= 3) break;
       if (!SENSITIVE_NATIONAL_RE.test(`${title} ${subject}`)) {
         const webHits = await searchBingImages(subject, 8);
         for (const hit of webHits) {
           await tryImage(hit.url, hit.title, subject);
-          if (photos.length >= targetCount || visionChecks >= maxVisionChecks) break;
+          if (photos.length >= targetCount || visionChecks >= maxVisionChecks || visionChecks - subjectChecksStart >= 3) break;
         }
       }
     }
   }
 
   if (!photos.length) {
+    console.warn(`[Thumbnail] no_verified_photo_candidates checks=${visionChecks}; using safe editorial graphic fallback.`);
     return {
       url: await generateSafeEditorialGraphic({ title, category }),
       tier: 'Safe Editorial Graphic Fallback',

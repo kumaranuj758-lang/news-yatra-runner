@@ -25,13 +25,24 @@ const samples = [
     title: 'IND vs SL 3rd ODI: Virat Kohli in Ahmedabad',
     summary: 'Virat Kohli और भारतीय क्रिकेट टीम अहमदाबाद में तीसरे ODI के लिए पहुंची।',
     category: 'खेल'
+  },
+  {
+    name: 'aryan-khan-first-ott-series',
+    title: 'पहली ही OTT सीरीज से आर्यन खान ने बनाया रिकॉर्ड, पिता शाहरुख को लेकर कही ऐसी बात कि हंस पड़ा पूरा बॉलीवुड - Navbharat Live',
+    summary: 'आर्यन खान की पहली OTT सीरीज और पिता शाहरुख खान के बारे में उनके बयान पर मनोरंजन खबर।',
+    category: 'मनोरंजन',
+    sourceUrl: 'https://navbharatlive.com/entertainment/the-bads-of-bollywood-released-on-netflix-know-all-about-aryan-khan-web-series-1359231.html'
   }
 ];
 
-for (const sample of samples) {
+const requestedSamples = new Set(process.argv.slice(2));
+const samplesToRun = requestedSamples.size ? samples.filter((sample) => requestedSamples.has(sample.name)) : samples;
+if (!samplesToRun.length) throw new Error(`No dry-run sample matched: ${Array.from(requestedSamples).join(', ')}`);
+
+for (const sample of samplesToRun) {
   const visualPlan = await planThumbnailVisual(sample);
   const hookWords = visualPlan.shortHeadline.trim().split(/\s+/).filter(Boolean);
-  if (sample.name === 'ind-vs-sl-3rd-odi' && (hookWords.length < 3 || hookWords.length > 6 || !/[\u0900-\u097f]/.test(visualPlan.shortHeadline) || /(?:के\s+लिए|के|का|की|में|पर|से|को|और|तथा|हेतु)$/u.test(visualPlan.shortHeadline.trim()))) {
+  if (['ind-vs-sl-3rd-odi', 'aryan-khan-first-ott-series'].includes(sample.name) && (hookWords.length < 3 || hookWords.length > 6 || !/[\u0900-\u097f]/.test(visualPlan.shortHeadline) || /(?:के\s+लिए|के|का|की|में|पर|से|को|और|तथा|हेतु)$/u.test(visualPlan.shortHeadline.trim()))) {
     throw new Error(`${sample.name}: generated Hindi headline is incomplete`);
   }
   const result = await fetchContextMatchedRealPhoto({ ...sample, visualPlan });
