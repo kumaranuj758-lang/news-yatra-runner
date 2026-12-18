@@ -135,12 +135,14 @@ export async function runEditorialApprovalLoop({
   articleText,
   category,
   imageUrl,
+  hasUsablePhoto = true,
   fetchReplacementImage,
   generateSafeGraphic
 }) {
   let currentCategory = enforceSingleCategory(headline, articleText, category);
   let currentImageUrl = imageUrl;
   let currentIsTextCard = false;
+  let bestPhotoUrl = hasUsablePhoto ? imageUrl : '';
   let lastFeedback = '';
 
   for (let attempt = 1; attempt <= 3; attempt++) {
@@ -173,8 +175,21 @@ export async function runEditorialApprovalLoop({
       if (nextImg?.url) {
         currentImageUrl = nextImg.url;
         currentIsTextCard = nextImg.tier === 'Safe Editorial Graphic Fallback';
+        if (!currentIsTextCard) bestPhotoUrl = currentImageUrl;
       }
     }
+  }
+
+  // Keep a usable real-photo thumbnail if moderation retries fail; the text card is only
+  // appropriate when every image search returned zero usable photographs.
+  if (bestPhotoUrl) {
+    return {
+      approved: false,
+      category: currentCategory,
+      imageUrl: bestPhotoUrl,
+      attempts: 3,
+      tier: 'Photo Thumbnail Preserved After Audit Retries'
+    };
   }
 
   // Max 3 attempts exhausted without real photo approval -> Safe Editorial Graphic + final verification

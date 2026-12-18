@@ -1,10 +1,11 @@
 import sharp from 'sharp';
+import crypto from 'crypto';
 import { CONFIG } from './config.js';
 import { loadUsedImageRegistry, isImageDuplicate, recordUsedImage } from './imageDeduplicator.js';
 
 const BOT_UA = 'NewsYatraBot/1.0 (https://newsyatraofficial.blogspot.com; contact: kumaranuj758@gmail.com)';
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
-const BLOCKED_DOMAINS = /(shutterstock|istockphoto|gettyimages|alamy|123rf|dreamstime|depositphotos|vecteezy|gstatic\.com\/images|lh3\.googleusercontent\.com\/J6_coFbogxhRI9iM864NL_liGXvsQp2AupsKei7z0cNNfDvGUmWUy20nuUhkREQyrpY4bEeIBuc)/i;
+const BLOCKED_DOMAINS = /(shutterstock|istockphoto|istock|getty(?:images)?|alamy|123rf|dreamstime|depositphotos|vecteezy|adobe\.com|stock\.adobe|canva\.com|gstatic\.com\/images|lh3\.googleusercontent\.com\/J6_coFbogxhRI9iM864NL_liGXvsQp2AupsKei7z0cNNfDvGUmWUy20nuUhkREQyrpY4bEeIBuc)/i;
 const BAD_IMG_URL = /(logo|favicon|icon|avatar|placeholder|default|sprite|badge|blank\.gif|1x1|\.svg)/i;
 const NEGATIVE_BLOCKLIST = /(couple|romance|love|kiss|hug|model|fashion|glamour|wedding|beach|party|bikini|selfie|dating|bride|groom|honeymoon)/i;
 const SENSITIVE_NATIONAL_RE = /(संसद|शहीद|श्रद्धांजलि|पीएम मोदी|नरेन्द्र मोदी|अमित शाह|राहुल गांधी|सेना|भारत|राष्ट्रपति|प्रधानमंत्री|parliament|martyr|tribute|modi|army)/i;
@@ -21,8 +22,139 @@ const CATEGORY_THEMES = [
   { match: ['विदेश'], c1: '#0F172A', c2: '#0369A1', pill: 'विदेश' }
 ];
 
+const THUMBNAIL_WIDTH = 1280;
+const THUMBNAIL_HEIGHT = 720;
+const MAX_THUMBNAIL_BYTES = 250 * 1024;
+const ASSET_REPOSITORY = 'kumaranuj758-lang/news-yatra-assets';
+
+function configuredGeminiKeys() {
+  return Array.from(new Set([
+    ...(process.env.GEMINI_API_KEYS || '').split(/[\s,;]+/),
+    process.env.GEMINI_API_KEY || CONFIG.GEMINI_API_KEY || ''
+  ].map((key) => key.trim()).filter(Boolean)));
+}
+
+function escapeXml(value = '') {
+  return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+}
+
+function deriveHindiHook(title = '', category = '') {
+  const text = String(title || '');
+  if (/मोदी/.test(text) && /राहुल गांधी/.test(text)) return 'मोदी बनाम राहुल गांधी';
+  if (/मोदी/.test(text) && /(ट्रेन|रेल|उद्घाटन)/.test(text)) return 'मोदी ने ट्रेन को हरी झंडी';
+  let words = (text.match(/[\u0900-\u097f]+/g) || []).slice(0, 6);
+  if (words.length < 4) words = [...words, ...String(category || 'देश').match(/[\u0900-\u097f]+/g) || [], 'बड़ी', 'ख़बर'];
+  return words.slice(0, 6).join(' ') || 'देश की बड़ी ख़बर आज';
+}
+
+function fallbackSubjects(title = '', category = '') {
+  const text = String(title).toLowerCase();
+  if (/मोदी/.test(text) && /राहुल गांधी/.test(text)) return ['Narendra Modi portrait', 'Rahul Gandhi portrait'];
+  if (/मोदी/.test(text) && /(ट्रेन|रेल|उद्घाटन)/.test(text)) return ['Modi train inauguration India', 'Narendra Modi railway event'];
+  const entities = extractOfficialEntities(title, category).slice(0, 2);
+  if (entities.length) return entities.map((entity) => `${entity} news photo`);
+  const cat = String(category).toLowerCase();
+  const topic = /खेल|sports/.test(cat) ? 'Indian sports news photograph'
+    : /गैजेट्स|tech|तकनीक/.test(cat) ? 'Indian technology product news photograph'
+      : /मनोरंजन|entertainment/.test(cat) ? 'Indian entertainment news photograph'
+        : /बिज़नेस|बिजनेस|business/.test(cat) ? 'Indian business and economy news photograph'
+          : /योजना|scheme/.test(cat) ? 'Indian public welfare scheme news photograph'
+            : 'Indian national news photograph';
+  return [topic];
+}
+
+function normalizeVisualPlan(plan = {}, { title = '', category = '' } = {}) {
+  const mode = ['versus', 'event_single', 'topic'].includes(plan.mode)
+    ? plan.mode
+    : (/\bvs\b|बनाम|के बीच|मुकाबला|टक्कर|विवाद|तीखी वार|तकरार/.test(String(title).toLowerCase())
+      ? 'versus'
+      : (/(करते हुए|उद्घाटन|शुरुआत|लॉन्च|लोकार्पण|inaugurat|launching|opening)/i.test(String(title)) ? 'event_single' : 'topic'));
+  const rawSubjects = Array.isArray(plan.subjects) ? plan.subjects : [];
+  let subjects = rawSubjects.map((x) => {
+    const query = String(x || '').trim();
+    if (/\b(Narendra Modi|Rahul Gandhi)\b/i.test(query) && !/(portrait|headshot|photo|image|inaugurat|train|rally|speech|meeting)/i.test(query)) return `${query} portrait photo`;
+    return query;
+  }).filter(Boolean).slice(0, 2);
+  if (!subjects.length) subjects = fallbackSubjects(title, category);
+  if (mode === 'versus' && subjects.length < 2) {
+    const fallbacks = fallbackSubjects(title, category);
+    subjects = [...subjects, ...fallbacks.filter((x) => !subjects.includes(x))].slice(0, 2);
+  }
+  const hook = String(plan.shortHeadline || '').trim();
+  const hookWords = hook.split(/\s+/).filter(Boolean);
+  const shortHeadline = /[\u0900-\u097f]/.test(hook) && !/[A-Za-z]/.test(hook) && hookWords.length >= 4 && hookWords.length <= 6
+    ? hook
+    : deriveHindiHook(title, category);
+  const accentColor = /^#[0-9a-f]{6}$/i.test(String(plan.accentColor || '')) ? plan.accentColor : '#e11d48';
+  return {
+    mode,
+    subjects,
+    shortHeadline,
+    badge: String(plan.badge || (mode === 'versus' ? 'VS' : 'बड़ी ख़बर')).trim().slice(0, 20),
+    accentColor
+  };
+}
+
+function parseModelJson(raw = '') {
+  const clean = String(raw).replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  const start = clean.indexOf('{');
+  const end = clean.lastIndexOf('}');
+  if (start < 0 || end < start) return null;
+  try { return JSON.parse(clean.slice(start, end + 1)); } catch { return null; }
+}
+
+/** Plan a visual using Gemini first and Groq as provider fallback. */
+export async function planThumbnailVisual({ title = '', summary = '', category = '' }) {
+  const instruction = `Plan a realistic editorial news thumbnail from this Hindi article. Return JSON only with: mode ("versus" for two people/sides clashing, "event_single" for one person doing a specific action/event, otherwise "topic"), subjects (1 or 2 exact visual search queries in English), shortHeadline (a crisp 4-6 word Devanagari Hindi hook), badge (optional short tag), accentColor (hex). Prefer named people, actual event/action, or the specific product/topic. Do not invent visual facts.\nTitle: ${String(title).slice(0, 500)}\nSummary: ${String(summary).slice(0, 1800)}\nCategory: ${String(category).slice(0, 100)}`;
+  const geminiKeys = configuredGeminiKeys();
+  if (geminiKeys.length) {
+    for (const geminiKey of geminiKeys) {
+      for (const model of [CONFIG.GEMINI_MODEL, 'gemini-2.5-flash', 'gemini-2.0-flash']) {
+        try {
+          const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ contents: [{ parts: [{ text: instruction }] }], generationConfig: { temperature: 0.2, responseMimeType: 'application/json' } }),
+            signal: AbortSignal.timeout(12000)
+          });
+          if (!res.ok) continue;
+          const data = await res.json();
+          const parsed = parseModelJson(data.candidates?.[0]?.content?.parts?.[0]?.text);
+          if (parsed) return normalizeVisualPlan(parsed, { title, category });
+        } catch { /* Try the next Gemini model without logging request data. */ }
+      }
+    }
+  }
+
+  const groqKey = process.env.GROQ_API_KEY || '';
+  if (groqKey) {
+    try {
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'llama-3.3-70b-versatile',
+          messages: [
+            { role: 'system', content: 'You create accurate Hindi news thumbnail visual plans. Return strict JSON only.' },
+            { role: 'user', content: instruction }
+          ],
+          temperature: 0.2,
+          response_format: { type: 'json_object' }
+        }),
+        signal: AbortSignal.timeout(12000)
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const parsed = parseModelJson(data.choices?.[0]?.message?.content);
+        if (parsed) return normalizeVisualPlan(parsed, { title, category });
+      }
+    } catch { /* Use deterministic fallback if Groq is unavailable. */ }
+  }
+  return normalizeVisualPlan({}, { title, category });
+}
+
 function wrapHeadline(text, maxChars = 22) {
-  const words = (text || 'ताज़ा ख़बर').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').split(/\s+/);
+  const words = String(text || 'ताज़ा ख़बर').split(/\s+/);
   const lines = [];
   let cur = '';
   for (const w of words) {
@@ -37,26 +169,86 @@ function wrapHeadline(text, maxChars = 22) {
   return lines.slice(0, 3);
 }
 
-export async function compositeEditorialBanner(photoBuf, { title = '', category = '' }) {
-  const lines = wrapHeadline(title, 26).slice(0, 3);
-  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const cat = esc(category || 'बड़ी खबर');
-  const textSvg = lines.map((ln, idx) => `<text x="44" y="${515 + idx * 46}" font-family="Noto Sans Devanagari, Nirmala UI, sans-serif" font-size="38" font-weight="900" fill="#ffffff">${esc(ln)}</text>`).join('');
-  const overlaySvg = Buffer.from(
-    `<svg width="1200" height="675" xmlns="http://www.w3.org/2000/svg">` +
-    `<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0.35" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.88"/></linearGradient></defs>` +
-    `<rect width="1200" height="675" fill="url(#g)"/>` +
-    `<rect x="32" y="28" width="185" height="44" rx="6" fill="#C81D25"/><text x="48" y="57" font-family="Arial, sans-serif" font-size="22" font-weight="900" fill="#ffffff">NEWS YATRA</text>` +
-    `<rect x="228" y="28" width="170" height="44" rx="6" fill="#141414" fill-opacity="0.85"/><text x="244" y="56" font-family="Noto Sans Devanagari, sans-serif" font-size="20" font-weight="700" fill="#ffffff">${cat}</text>` +
-    `${textSvg}` +
-    `<text x="900" y="654" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#cbd5e1">newsyatraofficial.blogspot.com</text>` +
-    `</svg>`
-  );
-  return sharp(photoBuf)
-    .resize(1200, 675, { fit: 'cover', position: 'attention' })
-    .composite([{ input: overlaySvg, top: 0, left: 0 }])
-    .jpeg({ quality: 86, mozjpeg: true })
-    .toBuffer();
+async function encodeBroadcastJpeg(imageBuffers, plan, category, mode) {
+  const normalized = normalizeVisualPlan(plan, { title: plan?.shortHeadline, category });
+  const accent = normalized.accentColor;
+  const cat = escapeXml(category || 'देश');
+  const badge = escapeXml(normalized.badge || (mode === 'versus' ? 'VS' : 'बड़ी ख़बर'));
+  const lines = wrapHeadline(normalized.shortHeadline, 25).slice(0, 3);
+  const headlineSvg = lines.map((line, index) =>
+    `<text x="54" y="${535 + index * 67}" font-family="Noto Sans Devanagari, Lohit Devanagari, Nirmala UI, sans-serif" font-size="60" font-weight="900" fill="#fff" stroke="#090d16" stroke-width="2" paint-order="stroke" style="text-shadow:0 3px 8px #000">${escapeXml(line)}</text>`
+  ).join('');
+  const pillWidth = Math.max(142, Math.min(310, [...(category || 'देश')].length * 24 + 48));
+  const badgeWidth = Math.min(190, Math.max(118, [...badge].length * 19 + 34));
+  const badgeX = THUMBNAIL_WIDTH - 40 - badgeWidth;
+  const commonOverlay = `
+    <defs>
+      <linearGradient id="bottomScrim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#090d16" stop-opacity="0"/><stop offset="0.36" stop-color="#090d16" stop-opacity="0.35"/><stop offset="1" stop-color="#090d16" stop-opacity="0.97"/></linearGradient>
+      <linearGradient id="pill" x1="0" x2="1"><stop stop-color="#e11d48"/><stop offset="1" stop-color="#9f1239"/></linearGradient>
+      <filter id="softGlow" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="12"/></filter>
+      <filter id="badgeShadow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur in="SourceAlpha" stdDeviation="8" result="blur"/><feFlood flood-color="${accent}" flood-opacity="0.8"/><feComposite in2="blur" operator="in"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    </defs>
+    <rect width="1280" height="720" fill="url(#bottomScrim)"/>
+    <rect x="40" y="34" width="250" height="56" rx="12" fill="url(#pill)"/>
+    <path d="M52 34h9v56h-9z" fill="#fff" fill-opacity=".82"/>
+    <text x="76" y="71" font-family="Arial, sans-serif" font-size="27" font-weight="900" letter-spacing="1.2" fill="#fff">NEWS YATRA</text>
+    <rect x="${300}" y="34" width="${pillWidth}" height="56" rx="12" fill="#0b1220" fill-opacity=".88" stroke="#fff" stroke-opacity=".25"/>
+    <text x="${300 + pillWidth / 2}" y="70" text-anchor="middle" font-family="Noto Sans Devanagari, Lohit Devanagari, sans-serif" font-size="24" font-weight="800" fill="#fff">${cat}</text>
+    <rect x="${badgeX}" y="40" width="${badgeWidth}" height="44" rx="22" fill="${accent}" fill-opacity=".92"/>
+    <text x="${badgeX + badgeWidth / 2}" y="69" text-anchor="middle" font-family="Noto Sans Devanagari, Arial, sans-serif" font-size="21" font-weight="900" fill="#fff">${badge}</text>
+    ${headlineSvg}
+    <text x="54" y="700" font-family="Arial, sans-serif" font-size="15" font-weight="700" letter-spacing=".8" fill="#dbe4f0" fill-opacity=".8">newsyatraofficial.blogspot.com</text>`;
+
+  let overlays = [];
+  if (mode === 'versus' && imageBuffers.length >= 2) {
+    const leftMask = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><polygon points="0,0 770,0 505,720 0,720" fill="#fff"/></svg>');
+    const rightMask = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><polygon points="770,0 1280,0 1280,720 505,720" fill="#fff"/></svg>');
+    const leftImage = await prepareBroadcastPhoto(imageBuffers[0]);
+    const rightImage = await prepareBroadcastPhoto(imageBuffers[1]);
+    const leftPanel = await sharp(leftImage).composite([{ input: leftMask, blend: 'dest-in' }]).png().toBuffer();
+    const rightPanel = await sharp(rightImage).composite([{ input: rightMask, blend: 'dest-in' }]).png().toBuffer();
+    const seam = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><path d="M770 0L505 720" stroke="${accent}" stroke-width="32" opacity=".7" filter="url(#glow)"/><path d="M770 0L505 720" stroke="#090d16" stroke-width="16" opacity=".92"/><path d="M770 0L505 720" stroke="#dbe4f0" stroke-width="3" opacity=".95"/><defs><filter id="glow"><feGaussianBlur stdDeviation="12"/></filter></defs></svg>`);
+    const versusBadge = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><g filter="url(#badgeShadow)"><circle cx="637" cy="360" r="72" fill="#111827" stroke="#e2e8f0" stroke-width="5"/><circle cx="637" cy="360" r="61" fill="#1f2937" stroke="${accent}" stroke-width="4"/><text x="637" y="375" text-anchor="middle" font-family="Arial, sans-serif" font-size="43" font-weight="1000" fill="#fff">VS</text></g><defs><filter id="badgeShadow" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur in="SourceAlpha" stdDeviation="9" result="blur"/><feFlood flood-color="${accent}" flood-opacity=".85"/><feComposite in2="blur" operator="in"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs></svg>`);
+    overlays = [{ input: leftPanel }, { input: rightPanel }, { input: seam }, { input: versusBadge }, { input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720">${commonOverlay}</svg>`) }];
+  } else {
+    const photo = imageBuffers[0];
+    if (!photo) throw new Error('Cannot composite a thumbnail without a usable photograph');
+    const background = await prepareBroadcastPhoto(photo);
+    overlays = [{ input: background }, { input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720">${commonOverlay}</svg>`) }];
+  }
+
+  const base = sharp({ create: { width: 1280, height: 720, channels: 3, background: '#090d16' } }).composite(overlays);
+  for (const quality of [84, 78, 72, 66, 60, 54, 48, 42, 36, 30]) {
+    const jpeg = await base.clone().jpeg({ quality, mozjpeg: true, progressive: true, chromaSubsampling: '4:2:0' }).toBuffer();
+    const meta = await sharp(jpeg).metadata();
+    if (jpeg.length < MAX_THUMBNAIL_BYTES && meta.width === 1280 && meta.height === 720) return jpeg;
+  }
+  throw new Error('Broadcast thumbnail could not be compressed below 250 KB');
+}
+
+async function prepareBroadcastPhoto(photoBuffer) {
+  const oriented = await sharp(photoBuffer).rotate().toBuffer();
+  const { width, height } = await sharp(oriented).metadata();
+  if (!width || !height) throw new Error('Image dimensions unavailable for thumbnail crop');
+  const targetRatio = THUMBNAIL_WIDTH / THUMBNAIL_HEIGHT;
+  const sourceRatio = width / height;
+  let crop;
+  if (sourceRatio > targetRatio) {
+    const cropWidth = Math.max(1, Math.round(height * targetRatio));
+    crop = { left: Math.max(0, Math.round((width - cropWidth) / 2)), top: 0, width: cropWidth, height };
+  } else {
+    const cropHeight = Math.max(1, Math.round(width / targetRatio));
+    const top = Math.max(0, Math.min(height - cropHeight, Math.round((height - cropHeight) * 0.15)));
+    crop = { left: 0, top, width, height: cropHeight };
+  }
+  return sharp(oriented).extract(crop).resize(1280, 720, { fit: 'fill' }).modulate({ saturation: 1.12 }).linear(1.08, -7).png().toBuffer();
+}
+
+export async function compositeEditorialBanner(photoBuf, { title = '', category = '', visualPlan = {}, secondPhotoBuf = null } = {}) {
+  const photos = Array.isArray(photoBuf) ? photoBuf : [photoBuf, secondPhotoBuf].filter(Boolean);
+  const plan = normalizeVisualPlan(visualPlan, { title, category });
+  const mode = plan.mode === 'versus' && photos.length >= 2 ? 'versus' : plan.mode;
+  return encodeBroadcastJpeg(photos, plan, category, mode);
 }
 
 export async function generateSafeEditorialGraphic({ title, category = '' }) {
@@ -65,26 +257,26 @@ export async function generateSafeEditorialGraphic({ title, category = '' }) {
     || { c1: '#0F172A', c2: '#B71C1C', pill: 'ताज़ा ख़बर' };
   const lines = wrapHeadline(title, 22);
   const textEls = lines
-    .map((l, idx) => `<text x="140" y="${285 + idx * 78}" font-family="Noto Sans Devanagari, Lohit Devanagari, sans-serif" font-size="48" font-weight="bold" fill="#FFFFFF">${l}</text>`)
+    .map((l, idx) => `<text x="140" y="${285 + idx * 78}" font-family="Noto Sans Devanagari, Lohit Devanagari, sans-serif" font-size="48" font-weight="bold" fill="#FFFFFF">${escapeXml(l)}</text>`)
     .join('\n  ');
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675">
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="${theme.c1}"/>
       <stop offset="100%" stop-color="${theme.c2}"/>
     </linearGradient>
   </defs>
-  <rect width="1200" height="675" fill="url(#bg)"/>
-  <rect x="24" y="24" width="1152" height="627" rx="18" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="3"/>
-  <rect x="140" y="72" width="210" height="46" rx="8" fill="#C62828"/>
-  <text x="245" y="103" font-family="sans-serif" font-size="22" font-weight="bold" fill="#FFFFFF" text-anchor="middle">NEWS YATRA</text>
-  <rect x="368" y="72" width="250" height="46" rx="8" fill="#FACC15"/>
-  <text x="493" y="103" font-family="Noto Sans Devanagari, sans-serif" font-size="22" font-weight="bold" fill="#111827" text-anchor="middle">${theme.pill}</text>
+  <rect width="1280" height="720" fill="url(#bg)"/>
+  <rect x="24" y="24" width="1232" height="672" rx="18" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="3"/>
+  <rect x="140" y="72" width="230" height="54" rx="8" fill="#C62828"/>
+  <text x="255" y="108" font-family="sans-serif" font-size="26" font-weight="bold" fill="#FFFFFF" text-anchor="middle">NEWS YATRA</text>
+  <rect x="388" y="72" width="270" height="54" rx="8" fill="#FACC15"/>
+  <text x="523" y="108" font-family="Noto Sans Devanagari, sans-serif" font-size="24" font-weight="bold" fill="#111827" text-anchor="middle">${theme.pill}</text>
   ${textEls}
-  <text x="140" y="595" font-family="Noto Sans Devanagari, sans-serif" font-size="22" fill="#E2E8F0">newsyatraofficial.blogspot.com • देश-दुनिया की हर बड़ी ख़बर</text>
+  <text x="140" y="650" font-family="Noto Sans Devanagari, sans-serif" font-size="22" fill="#E2E8F0">newsyatraofficial.blogspot.com • देश-दुनिया की हर बड़ी ख़बर</text>
 </svg>`;
-  const jpegBuf = await sharp(Buffer.from(svg)).resize(800, 450).jpeg({ quality: 80 }).toBuffer();
+  const jpegBuf = await sharp(Buffer.from(svg)).jpeg({ quality: 78, mozjpeg: true, progressive: true }).toBuffer();
   return `data:image/jpeg;base64,${jpegBuf.toString('base64')}`;
 }
 
@@ -153,7 +345,7 @@ async function downloadValidImageBuffer(url, ua = BROWSER_UA, metaTitle = '', re
     if (registry && isImageDuplicate(registry, url, buf)) return null;
 
     const meta = await sharp(buf).metadata().catch(() => null);
-    if (meta && meta.width && meta.width < 400) return null;
+    if (!meta?.width || !meta?.height || meta.width < 600 || meta.height < 600) return null;
     return { buf, mime: detectMime(buf) };
   } catch {
     return null;
@@ -254,7 +446,7 @@ async function searchBingImages(query, max = 5) {
 }
 
 async function searchWikimediaCommons(query, maxPerQuery = 15) {
-  const apiUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(query)}&gsrlimit=${maxPerQuery}&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=1000&format=json`;
+  const apiUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(query)}&gsrlimit=${maxPerQuery}&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=1600&format=json`;
   try {
     const res = await fetch(apiUrl, { headers: { 'User-Agent': BOT_UA }, signal: AbortSignal.timeout(9000) });
     if (!res.ok) return [];
@@ -268,7 +460,8 @@ async function searchWikimediaCommons(query, maxPerQuery = 15) {
       const mime = (info.mime || '').toLowerCase();
       if (!['image/jpeg', 'image/png', 'image/webp'].includes(mime)) continue;
       if (/(svg|map|diagram|chart|logo|icon|flag|emblem|coat_of_arms|signature|seal)/.test(titleLow) || NEGATIVE_BLOCKLIST.test(titleLow)) continue;
-      if (info.size && info.size < 20000) continue;
+       if (info.size && info.size < 20000) continue;
+       if ((info.width && info.width < 600) || (info.height && info.height < 600)) continue;
       const candidateUrl = info.thumburl || info.url;
       if (candidateUrl) results.push({ url: candidateUrl, title: p.title });
     }
@@ -295,14 +488,16 @@ async function fetchWikipediaPageImage(entityTitle) {
 }
 
 async function verifyImageWithGeminiVision(buf, mime, headline) {
-  const prompt = `Headline: ${headline}. Approve (reply YES) if this is a clean, safe, real photograph of the main leader, place, building, or general topic mentioned in the headline (with no cropped face/head). Reject (reply NO) ONLY if it shows an unrelated couple, fashion/model, glamour, or contradictory subject. Reply ONLY YES or NO.`;
+  const prompt = `News headline and target subject: ${headline}. Reply YES only if this is a real, relevant editorial photograph matching that named person/event/topic, with no severe crop of faces. Reply NO for a logo, illustration, unrelated image, visible stock-photo watermark, Getty/Shutterstock agency stamp, or contradictory subject. Answer only YES or NO.`;
+  const visionKeys = configuredGeminiKeys();
+  if (!visionKeys.length) return { approved: true, reason: 'Image passed source, watermark-domain, format, and resolution filters; vision key unavailable' };
   const models = ['gemini-2.5-flash', 'gemini-2.0-flash', CONFIG.GEMINI_MODEL];
   const b64 = buf.toString('base64');
 
-  for (const model of models) {
+  for (const visionKey of visionKeys) for (const model of models) {
     try {
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${CONFIG.GEMINI_API_KEY}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${visionKey}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -326,6 +521,30 @@ async function verifyImageWithGeminiVision(buf, mime, headline) {
     }
   }
   return { approved: true, reason: 'Trusted official photo (Vision API unavailable)' };
+}
+
+async function imageFingerprint(buf) {
+  const { data } = await sharp(buf).rotate().resize(16, 16, { fit: 'fill' }).greyscale().raw().toBuffer({ resolveWithObject: true });
+  const average = data.reduce((sum, value) => sum + value, 0) / data.length;
+  return Array.from(data, (value) => value >= average ? '1' : '0').join('');
+}
+
+function fingerprintsMatch(left, right) {
+  if (!left || !right || left.length !== right.length) return false;
+  let distance = 0;
+  for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) distance++;
+  return distance <= 8;
+}
+
+function searchTitleMatchesSubject(label = '', query = '') {
+  const nameRules = [
+    { query: /rahul\s+gandhi/i, result: /rahul.{0,30}gandhi|gandhi.{0,30}rahul/i, conflict: /narendra.{0,20}modi|modi.{0,20}narendra/i },
+    { query: /narendra\s+modi/i, result: /narendra.{0,20}modi|modi.{0,20}narendra/i, conflict: /rahul.{0,30}gandhi|gandhi.{0,30}rahul/i }
+  ];
+  for (const rule of nameRules) {
+    if (rule.query.test(query) && (!rule.result.test(label) || rule.conflict.test(label))) return false;
+  }
+  return true;
 }
 
 function extractOfficialEntities(title = '', category = '') {
@@ -390,101 +609,141 @@ Return valid JSON: {"queries": ["3 specific English Wikimedia Commons photo quer
 }
 
 export async function fetchContextMatchedRealPhoto(
-  { sourceUrl = '', sourceImageUrl = '', title, category = '', verifiedWikipediaEntity = '', imageSearchQueries = [], feedbackHint = '' },
+  { sourceUrl = '', sourceImageUrl = '', title, summary = '', category = '', verifiedWikipediaEntity = '', imageSearchQueries = [], feedbackHint = '', visualPlan: suppliedPlan = null },
   registry = null
 ) {
-  const isSensitiveNational = SENSITIVE_NATIONAL_RE.test(title || '');
+  const plan = normalizeVisualPlan(suppliedPlan || await planThumbnailVisual({ title, summary, category }), { title, category });
+  const targetCount = plan.mode === 'versus' ? 2 : 1;
+  const photos = [];
+  const seenUrls = new Set();
+  const downloadedImages = new Map();
 
-  // LAYER 1: Original News Article High-Res Image (og:image / twitter:image / JSON-LD / <article> img)
-  const layer1Urls = [];
-  if (sourceImageUrl) layer1Urls.push(sourceImageUrl);
-  if (sourceUrl) {
-    const extracted = await extractArticleImages(sourceUrl);
-    layer1Urls.push(...extracted);
-  }
-  for (const u of Array.from(new Set(layer1Urls))) {
-    const dl = await downloadValidImageBuffer(u, BROWSER_UA, 'Source Article', registry);
-    if (!dl) continue;
-    const verdict = await verifyImageWithGeminiVision(dl.buf, dl.mime, title);
-    console.log(`[Layer 1 Source] -> ${verdict.approved ? 'YES' : 'NO'}`);
-    if (verdict.approved) {
-      const dataUri = await toOptimizedDataUri(dl.buf);
-      recordUsedImage(registry, u, dl.buf, dataUri);
-      return { url: dataUri, tier: 'Layer 1 Source Real Photo', sourceUrl: u };
+  const tryImage = async (url, label, query = '') => {
+    if (!url || photos.length >= targetCount || seenUrls.has(url) || BLOCKED_DOMAINS.test(url) || BAD_IMG_URL.test(url)) return;
+    if (label !== 'Article OG image' && !searchTitleMatchesSubject(label, query)) return;
+    let dl = downloadedImages.get(url);
+    if (dl === undefined) {
+      dl = await downloadValidImageBuffer(url, BROWSER_UA, label, registry);
+      downloadedImages.set(url, dl || null);
     }
-  }
-
-  // LAYER 2: Google News RSS + Bing News Image Search (Headline-Specific Unique Photo)
-  const gnImgs = await searchGoogleNewsArticleImages(title);
-  for (const g of gnImgs) {
-    const dl = await downloadValidImageBuffer(g.url, BROWSER_UA, g.title, registry);
-    if (!dl) continue;
-    const verdict = await verifyImageWithGeminiVision(dl.buf, dl.mime, title);
-    console.log(`[Layer 2 GNews] -> ${verdict.approved ? 'YES' : 'NO'}`);
-    if (verdict.approved) {
-      const dataUri = await toOptimizedDataUri(dl.buf);
-      recordUsedImage(registry, g.url, dl.buf, dataUri);
-      return { url: dataUri, tier: 'Layer 2 News Real Photo', sourceUrl: g.url };
+    if (!dl) return;
+    const visionTarget = [title, query].filter(Boolean).join(' | ');
+    const verdict = await verifyImageWithGeminiVision(dl.buf, dl.mime, visionTarget);
+    if (!verdict.approved) return;
+    const fingerprint = await imageFingerprint(dl.buf);
+    if (photos.some((photo) => fingerprintsMatch(photo.fingerprint, fingerprint))) {
+      seenUrls.add(url);
+      return;
     }
+    seenUrls.add(url);
+    photos.push({ buf: dl.buf, url, label, fingerprint });
+  };
+
+  // Prefer the article's OG/press image before searching for replacement imagery.
+  const articleImages = [];
+  if (sourceImageUrl) articleImages.push(sourceImageUrl);
+  if (sourceUrl) articleImages.push(...await extractArticleImages(sourceUrl));
+  for (const url of Array.from(new Set(articleImages))) {
+    const query = plan.subjects[photos.length] || plan.subjects[0] || '';
+    await tryImage(url, 'Article OG image', query);
+    if (photos.length >= targetCount) break;
   }
 
-  let queries = !feedbackHint && Array.isArray(imageSearchQueries) && imageSearchQueries.length ? imageSearchQueries.slice(0, 3) : [];
-  let fallbackSubject = verifiedWikipediaEntity || '';
-  if (!queries.length || !fallbackSubject || feedbackHint) {
-    const gen = await generateContextImageQueries(title, category, feedbackHint);
-    if (!queries.length) queries = gen.queries;
-    if (!fallbackSubject) fallbackSubject = gen.fallbackSubject;
-  }
-
-  if (!isSensitiveNational && queries.length) {
-    const bingHits = await searchBingImages(queries[0], 5);
-    for (const bh of bingHits) {
-      const dl = await downloadValidImageBuffer(bh.url, BROWSER_UA, bh.title, registry);
-      if (!dl) continue;
-      const verdict = await verifyImageWithGeminiVision(dl.buf, dl.mime, title);
-      console.log(`[Layer 2 Bing] "${bh.title}" -> ${verdict.approved ? 'YES' : 'NO'}`);
-      if (verdict.approved) {
-        const dataUri = await toOptimizedDataUri(dl.buf);
-        recordUsedImage(registry, bh.url, dl.buf, dataUri);
-        return { url: dataUri, tier: 'Layer 2 Bing Real Photo', sourceUrl: bh.url };
+  // Search exact subject queries. Retry each provider once after a short backoff.
+  // AI-generated natural-language queries can be too specific for Commons' search index.
+  // Keep concise entity/category queries as a secondary discovery pass without changing the plan.
+  const subjects = Array.from(new Set([...plan.subjects, ...fallbackSubjects(title, category)]));
+  for (const subject of subjects) {
+    if (photos.length >= targetCount) break;
+    for (let attempt = 0; attempt < 2 && photos.length < targetCount; attempt++) {
+      if (attempt) await new Promise((resolve) => setTimeout(resolve, 350));
+      const commons = await searchWikimediaCommons(subject, 12);
+      for (const hit of commons) {
+        await tryImage(hit.url, hit.title, subject);
+        if (photos.length >= targetCount) break;
+      }
+      if (photos.length >= targetCount) break;
+      if (!SENSITIVE_NATIONAL_RE.test(`${title} ${subject}`)) {
+        const webHits = await searchBingImages(subject, 8);
+        for (const hit of webHits) {
+          await tryImage(hit.url, hit.title, subject);
+          if (photos.length >= targetCount) break;
+        }
       }
     }
   }
 
-  // LAYER 3: Wikimedia Commons Top-15 Unique Entity & Topic Search (gsrlimit=15)
-  const officialEntities = extractOfficialEntities(title, category);
-  const wikiQueries = Array.from(new Set([...officialEntities, ...queries, fallbackSubject].filter(Boolean)));
-  for (const q of wikiQueries) {
-    const hits = await searchWikimediaCommons(q, 15);
-    for (const h of hits) {
-      const dl = await downloadValidImageBuffer(h.url, BOT_UA, h.title, registry);
-      if (!dl) continue;
-      const verdict = await verifyImageWithGeminiVision(dl.buf, dl.mime, title);
-      console.log(`[Layer 3 Wikimedia-15] "${h.title}" -> ${verdict.approved ? 'YES' : 'NO'}`);
-      if (verdict.approved) {
-        const dataUri = await toOptimizedDataUri(dl.buf);
-        recordUsedImage(registry, h.url, dl.buf, dataUri);
-        return { url: dataUri, tier: 'Layer 3 Wikimedia Unique Photo', sourceUrl: h.url };
+  // Existing article-specific search queries provide one final image-search retry.
+  if (photos.length < targetCount) {
+    for (const query of (Array.isArray(imageSearchQueries) ? imageSearchQueries : []).slice(0, 2)) {
+      for (const hit of await searchWikimediaCommons(query, 10)) {
+        await tryImage(hit.url, hit.title, query);
+        if (photos.length >= targetCount) break;
       }
+      if (photos.length >= targetCount) break;
     }
   }
 
-  // Wikipedia PageImage only if unused
-  for (const ent of Array.from(new Set([...officialEntities, fallbackSubject].filter(Boolean)))) {
-    const wUrl = await fetchWikipediaPageImage(ent);
-    if (!wUrl) continue;
-    const dl = await downloadValidImageBuffer(wUrl, BOT_UA, `Wikipedia: ${ent}`, registry);
-    if (!dl) continue;
-    const verdict = await verifyImageWithGeminiVision(dl.buf, dl.mime, title);
-    if (verdict.approved) {
-      const dataUri = await toOptimizedDataUri(dl.buf);
-      recordUsedImage(registry, wUrl, dl.buf, dataUri);
-      return { url: dataUri, tier: 'Layer 3 Wikipedia Unique Photo', sourceUrl: wUrl };
-    }
+  if (!photos.length) {
+    return {
+      url: await generateSafeEditorialGraphic({ title, category }),
+      tier: 'Safe Editorial Graphic Fallback',
+      visualPlan: plan,
+      sourceUrls: []
+    };
   }
 
-  // LAYER 4: Emergency Safe Editorial Graphic Fallback (800x450)
-  return { url: await generateSafeEditorialGraphic({ title, category }), tier: 'Safe Editorial Graphic Fallback' };
+  const imageBuffers = photos.map((photo) => photo.buf);
+  const thumbnail = await compositeEditorialBanner(imageBuffers, { title, category, visualPlan: plan });
+  const dataUri = `data:image/jpeg;base64,${thumbnail.toString('base64')}`;
+  for (const photo of photos) recordUsedImage(registry, photo.url, photo.buf, dataUri);
+  return {
+    url: dataUri,
+    tier: plan.mode === 'versus' && photos.length < 2 ? 'Broadcast Photo Thumbnail (single-image versus fallback)' : 'Broadcast Photo Thumbnail',
+    visualPlan: plan,
+    sourceUrls: photos.map((photo) => photo.url)
+  };
+}
+
+/** Uploads an optimized thumbnail to the public assets repository when configured. */
+export async function uploadThumbnailToAssets(imageUrl, title = '') {
+  const token = process.env.GH_ASSETS_TOKEN || '';
+  if (!token) return { url: imageUrl, uploaded: false, reason: 'GH_ASSETS_TOKEN is not configured' };
+  const match = String(imageUrl || '').match(/^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/);
+  if (!match) return { url: imageUrl, uploaded: false, reason: 'Thumbnail is not a JPEG data URI' };
+  const buffer = Buffer.from(match[1], 'base64');
+  if (buffer.length >= MAX_THUMBNAIL_BYTES) throw new Error('Thumbnail exceeds the 250 KB upload limit');
+  const metadata = await sharp(buffer).metadata();
+  if (metadata.width !== 1280 || metadata.height !== 720) throw new Error('Thumbnail must be exactly 1280x720 before upload');
+
+  const digest = crypto.createHash('sha256').update(title).update(buffer).digest('hex').slice(0, 12);
+  const filename = `${Date.now()}-${digest}.jpg`;
+  const path = `thumbnails/${filename}`;
+  const apiUrl = `https://api.github.com/repos/${ASSET_REPOSITORY}/contents/${path.split('/').map(encodeURIComponent).join('/')}`;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const response = await fetch(apiUrl, {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'Content-Type': 'application/json',
+          'X-GitHub-Api-Version': '2022-11-28',
+          'User-Agent': 'NewsYatra-Thumbnail-Engine'
+        },
+        body: JSON.stringify({ message: `Add news thumbnail ${digest}`, content: buffer.toString('base64') }),
+        signal: AbortSignal.timeout(20000)
+      });
+      if (response.ok) {
+        const data = await response.json();
+        const publicUrl = data.content?.download_url || `https://raw.githubusercontent.com/${ASSET_REPOSITORY}/main/${path}`;
+        return { url: publicUrl, uploaded: true, size: buffer.length, path };
+      }
+      if (response.status !== 429 && response.status < 500) return { url: imageUrl, uploaded: false, reason: `GitHub Assets API returned HTTP ${response.status}` };
+    } catch { /* Retry without logging headers or request secrets. */ }
+    await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+  }
+  return { url: imageUrl, uploaded: false, reason: 'GitHub Assets upload failed after retries' };
 }
 
 export async function fetchFourTierImage(params, registry) {

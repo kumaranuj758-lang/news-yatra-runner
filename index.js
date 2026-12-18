@@ -3,7 +3,7 @@ import { CONFIG } from './config.js';
 import { getTrendingNews, gatherFactsFromGoogleNews, fetchTrendingByCategory } from './fetcher.js';
 import { generateHindiArticle, enforceSingleCategory } from './geminiWriter.js';
 import { getBloggerClient, publishToBlogger, buildArticleHtml } from './bloggerPublisher.js';
-import { fetchRecentUsedImages, fetchFourTierImage, fetchEntityPhoto, generateSafeEditorialGraphic } from './imageHandler.js';
+import { fetchRecentUsedImages, fetchFourTierImage, fetchEntityPhoto, generateSafeEditorialGraphic, uploadThumbnailToAssets } from './imageHandler.js';
 import { runEditorialApprovalLoop } from './editorialGate.js';
 import { inspectBeforePublish } from './qualityInspector.js';
 import { verifyAndSelfHealLivePost } from './liveVerifier.js';
@@ -70,11 +70,14 @@ async function main() {
         continue;
       }
       const verifiedCat = enforceSingleCategory(article.headline, article.lead, article.primaryCategory || targetCategory);
+      const imageSummary = [item.snippet, article.lead, ...(article.sections || []).map((section) => `${section.heading || ''} ${section.body || ''}`)]
+        .filter(Boolean).join(' ').slice(0, 1800);
       const history = await fetchRecentUsedImages(blogger);
       let imgResult = await fetchFourTierImage({
         sourceUrl: item.link,
         sourceImageUrl: item.sourceImageUrl || item.thumbnail || '',
         title: article.headline,
+        summary: imageSummary,
         verifiedWikipediaEntity: article.verifiedWikipediaEntity,
         imageSearchQueries: article.imageSearchQueries,
         category: verifiedCat
@@ -93,10 +96,12 @@ async function main() {
         articleText: `${article.lead} ${(article.sections || []).map((s) => `${s.heading} ${s.body}`).join(' ')}`,
         category: verifiedCat,
         imageUrl,
+        hasUsablePhoto: imgResult.tier !== 'Safe Editorial Graphic Fallback',
         fetchReplacementImage: async (feedbackHint, cat) => fetchFourTierImage({
           sourceUrl: item.link,
           sourceImageUrl: item.sourceImageUrl || item.thumbnail || '',
           title: article.headline,
+          summary: imageSummary,
           verifiedWikipediaEntity: article.verifiedWikipediaEntity,
           imageSearchQueries: article.imageSearchQueries,
           category: cat,
@@ -119,9 +124,18 @@ async function main() {
         labels: [gateResult.category]
       });
       if (!check.ok) {
-        console.warn(`[Inspector] Rejected (${check.reason}). Applying Safe Editorial Graphic...`);
-        imageUrl = await generateSafeEditorialGraphic({ title: article.headline, category: gateResult.category });
+        if (imgResult.tier === 'Safe Editorial Graphic Fallback' || gateResult.tier === 'Safe Editorial Graphic (Verified)') {
+          console.warn(`[Inspector] Rejected (${check.reason}). No usable source photo existed; retaining the safe graphic fallback.`);
+          imageUrl = await generateSafeEditorialGraphic({ title: article.headline, category: gateResult.category });
+        } else {
+          console.warn(`[Inspector] ${check.reason}; preserving the usable broadcast photo thumbnail.`);
+        }
       }
+
+      const assetUpload = await uploadThumbnailToAssets(imageUrl, article.headline);
+      imageUrl = assetUpload.url;
+      if (assetUpload.uploaded) console.log(`[Thumbnail] Uploaded 1280x720 JPEG (${assetUpload.size} bytes) to ${assetUpload.path}`);
+      else console.warn(`[Thumbnail] Assets upload skipped: ${assetUpload.reason}`);
 
       const post = await publishToBlogger(blogger, article, imageUrl, entityPhotos);
       console.log(`[Published] ${post.url} | Single Category: ${gateResult.category} | Gate: ${gateResult.tier} (${gateResult.attempts} attempts)`);

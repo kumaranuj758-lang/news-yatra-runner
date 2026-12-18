@@ -7,7 +7,8 @@
   "scripts": {
     "start": "node admin-server.js",
     "bot": "node index.js",
-    "auth": "node index.js --auth-only"
+    "auth": "node index.js --auth-only",
+    "dry-run:thumbnails": "node dry-run-thumbnails.js"
   },
   "dependencies": {
     "googleapis": "^144.0.0",
