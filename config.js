@@ -2,6 +2,7 @@ export const CONFIG = {
   BLOG_ID: '4878745251373580078',
   GEMINI_API_KEY: process.env.GEMINI_API_KEY || '',
   GEMINI_MODEL: 'gemini-3.5-flash-lite',
+  GEMINI_FALLBACK_MODELS: ['gemini-3.8-flash', 'gemini-3.5-flash'],
   MAX_POSTS_PER_RUN: 1,
   LOOKBACK_HOURS: 6,
   // YouTube Uploads Playlist IDs (UU + channel ID without UC)

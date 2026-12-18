@@ -118,7 +118,12 @@ ${factsText || 'मुख्य शीर्षक के आधार पर �
   ]
 }`;
 
-  const models = ['gemini-flash-lite-latest', 'gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemma-4-26b-a4b-it', 'gemma-4-31b-it'];
+  const models = Array.from(new Set([
+    CONFIG.GEMINI_MODEL,
+    ...CONFIG.GEMINI_FALLBACK_MODELS,
+    'gemma-4-26b-a4b-it',
+    'gemma-4-31b-it'
+  ]));
   const keys = (process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY || CONFIG.GEMINI_API_KEY || '').split(',').map((k) => k.trim()).filter(Boolean);
   global.__nyCooldown = global.__nyCooldown || new Map();
   let data = null;

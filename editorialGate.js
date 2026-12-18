@@ -74,7 +74,7 @@ Return ONLY valid JSON:
   "corrected_category": "exact category from the allowed list"
 }`;
 
-  const models = ['gemini-2.5-flash', 'gemini-2.0-flash', CONFIG.GEMINI_MODEL];
+  const models = [CONFIG.GEMINI_MODEL, ...CONFIG.GEMINI_FALLBACK_MODELS];
   for (const model of models) {
     try {
       const res = await fetch(

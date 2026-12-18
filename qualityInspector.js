@@ -1,8 +1,18 @@
+import { extractImageElements, normalizeImageUrl } from './imageUrlUtils.js';
+
 export async function inspectBeforePublish({ imageUrl, htmlContent, title, labels }) {
-  if (!imageUrl || imageUrl === 'null') {
+  const normalizedImageUrl = normalizeImageUrl(imageUrl);
+  if (!normalizedImageUrl) {
     return { ok: false, reason: 'Missing imageUrl' };
   }
-  if (!htmlContent || /src=["']?(?:null|undefined|)["']?/i.test(htmlContent)) {
+  if (!htmlContent) {
+    return { ok: false, reason: 'Invalid src attribute in HTML' };
+  }
+  const imageElements = extractImageElements(htmlContent);
+  if (!imageElements.length || imageElements.some((attributes) => {
+    const src = attributes.src;
+    return !src?.present || !normalizeImageUrl(src.value, normalizedImageUrl);
+  })) {
     return { ok: false, reason: 'Invalid src attribute in HTML' };
   }
   if (/Wikipedia|Wikimedia/i.test(htmlContent)) {
@@ -11,7 +21,7 @@ export async function inspectBeforePublish({ imageUrl, htmlContent, title, label
   if (!Array.isArray(labels) || labels.length === 0) {
     return { ok: false, reason: 'Missing labels' };
   }
-  if (imageUrl.startsWith('data:image/')) {
+  if (normalizedImageUrl.startsWith('data:image/')) {
     return { ok: true };
   }
   return { ok: true };

@@ -32,6 +32,16 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      - name: Check cross-repository asset upload credential
+        env:
+          GH_ASSETS_TOKEN: ${{ secrets.GH_ASSETS_TOKEN }}
+        run: |
+          if [ -z "${GH_ASSETS_TOKEN:-}" ]; then
+            echo "::warning title=GH_ASSETS_TOKEN missing::Set repository secret GH_ASSETS_TOKEN with Contents: Read and write access to kumaranuj758-lang/news-yatra-assets. Cross-repository thumbnail and market-data uploads will be skipped."
+          else
+            echo "GH_ASSETS_TOKEN is configured; cross-repository uploads will be attempted."
+          fi
+
       - name: Run Hindi Viral News Portal
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -43,7 +53,7 @@ jobs:
           BLOGGER_BLOG_ID: ${{ secrets.BLOGGER_BLOG_ID }}
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
           FB_PAGE_ACCESS_TOKEN: ${{ secrets.FB_PAGE_ACCESS_TOKEN }}
-          GH_ASSETS_TOKEN: ${{ secrets.GH_ASSETS_TOKEN || github.token }}
+          GH_ASSETS_TOKEN: ${{ secrets.GH_ASSETS_TOKEN }}
           FORCE_RUN: ${{ github.event_name == 'workflow_dispatch' }}
         run: node index.js
 

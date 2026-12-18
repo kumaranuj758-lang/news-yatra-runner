@@ -2,6 +2,7 @@ import sharp from 'sharp';
 import crypto from 'crypto';
 import { CONFIG } from './config.js';
 import { loadUsedImageRegistry, isImageDuplicate, recordUsedImage } from './imageDeduplicator.js';
+import { extractImageSourceCandidates, normalizeImageUrl } from './imageUrlUtils.js';
 
 const BOT_UA = 'NewsYatraBot/1.0 (https://newsyatraofficial.blogspot.com; contact: kumaranuj758@gmail.com)';
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
@@ -138,7 +139,7 @@ export async function planThumbnailVisual({ title = '', summary = '', category =
   const geminiKeys = configuredGeminiKeys();
   if (geminiKeys.length) {
     for (const geminiKey of geminiKeys) {
-      for (const model of [CONFIG.GEMINI_MODEL, 'gemini-2.5-flash', 'gemini-2.0-flash']) {
+      for (const model of [CONFIG.GEMINI_MODEL, ...CONFIG.GEMINI_FALLBACK_MODELS]) {
         try {
           const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`, {
             method: 'POST',
@@ -351,6 +352,7 @@ async function toOptimizedDataUri(buf) {
 }
 
 async function downloadValidImageBuffer(url, ua = BROWSER_UA, metaTitle = '', registry = null) {
+  url = normalizeImageUrl(url);
   const host = safeImageHost(url);
   if (!url) {
     console.info('[Thumbnail][Image] download=rejected reason=empty-url.');
@@ -369,50 +371,63 @@ async function downloadValidImageBuffer(url, ua = BROWSER_UA, metaTitle = '', re
     return null;
   }
 
-  try {
-    const res = await fetch(url, {
-      headers: {
-        'User-Agent': ua,
-        Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-        Referer: 'https://news.google.com/'
-      },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(10000)
-    });
-    if (!res.ok) {
-      console.info(`[Thumbnail][Image] download=failed host=${host} status=${res.status}.`);
-      return null;
-    }
-    if (isBlockedImageUrl(res.url)) {
-      console.info(`[Thumbnail][Image] download=rejected host=${safeImageHost(res.url)} reason=blocked-redirect.`);
-      return null;
-    }
-    const ct = (res.headers.get('content-type') || '').toLowerCase();
-    if (ct && !ct.includes('image/') && !ct.includes('octet-stream')) {
-      console.info(`[Thumbnail][Image] download=rejected host=${host} reason=content-type-${ct.split(';')[0]}.`);
-      return null;
-    }
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (!isValidImageMagicBytes(buf)) {
-      console.info(`[Thumbnail][Image] download=rejected host=${host} reason=invalid-image-bytes.`);
-      return null;
-    }
-    if (registry && isImageDuplicate(registry, url, buf)) {
-      console.info(`[Thumbnail][Image] download=rejected host=${host} reason=duplicate-image.`);
-      return null;
-    }
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch(url, {
+        headers: {
+          'User-Agent': ua,
+          Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+          Referer: 'https://news.google.com/'
+        },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(10000)
+      });
+      if ((res.status === 429 || res.status === 503) && attempt < 2) {
+        console.info(`[Thumbnail][Image] retry host=${host} status=${res.status} attempt=${attempt + 1}/3.`);
+        await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+        continue;
+      }
+      if (!res.ok) {
+        console.info(`[Thumbnail][Image] download=failed host=${host} status=${res.status}; trying next candidate.`);
+        return null;
+      }
+      if (isBlockedImageUrl(res.url)) {
+        console.info(`[Thumbnail][Image] download=rejected host=${safeImageHost(res.url)} reason=blocked-redirect.`);
+        return null;
+      }
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (ct && !ct.includes('image/') && !ct.includes('octet-stream')) {
+        console.info(`[Thumbnail][Image] download=rejected host=${host} reason=content-type-${ct.split(';')[0]}.`);
+        return null;
+      }
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (!isValidImageMagicBytes(buf)) {
+        console.info(`[Thumbnail][Image] download=rejected host=${host} reason=invalid-image-bytes.`);
+        return null;
+      }
+      if (registry && isImageDuplicate(registry, url, buf)) {
+        console.info(`[Thumbnail][Image] download=rejected host=${host} reason=duplicate-image.`);
+        return null;
+      }
 
-    const meta = await sharp(buf).metadata().catch(() => null);
-    if (!meta?.width || !meta?.height || meta.width < 600 || meta.height < 600) {
-      console.info(`[Thumbnail][Image] download=rejected host=${host} reason=below-600px size=${meta?.width || 0}x${meta?.height || 0}.`);
+      const meta = await sharp(buf).metadata().catch(() => null);
+      if (!meta?.width || !meta?.height || meta.width < 600 || meta.height < 600) {
+        console.info(`[Thumbnail][Image] download=rejected host=${host} reason=below-600px size=${meta?.width || 0}x${meta?.height || 0}.`);
+        return null;
+      }
+      console.info(`[Thumbnail][Image] download=ok host=${host} size=${meta.width}x${meta.height}.`);
+      return { buf, mime: detectMime(buf) };
+    } catch (error) {
+      if (attempt < 2 && error?.name === 'TimeoutError') {
+        console.info(`[Thumbnail][Image] retry host=${host} error=${error.name} attempt=${attempt + 1}/3.`);
+        continue;
+      }
+      console.info(`[Thumbnail][Image] download=failed host=${host} error=${error?.name || 'Error'}; trying next candidate.`);
       return null;
     }
-    console.info(`[Thumbnail][Image] download=ok host=${host} size=${meta.width}x${meta.height}.`);
-    return { buf, mime: detectMime(buf) };
-  } catch (error) {
-    console.info(`[Thumbnail][Image] download=failed host=${host} error=${error?.name || 'Error'}.`);
-    return null;
   }
+  console.info(`[Thumbnail][Image] download=failed host=${host}; exhausted transient retries.`);
+  return null;
 }
 
 /**
@@ -433,13 +448,15 @@ async function extractArticleImages(articleUrl) {
     if (!res.ok) return [];
     const html = await res.text();
     const found = [];
+    const pageUrl = res.url || articleUrl;
 
     const metaMatches = [
       ...html.matchAll(/<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image|og:image:url)["'][^>]+content=["']([^"']+)["']/gi),
       ...html.matchAll(/<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:image|twitter:image|og:image:url)["']/gi)
     ];
     for (const m of metaMatches) {
-      if (m[1]) found.push(m[1].replace(/&amp;/g, '&').trim());
+      const normalized = normalizeImageUrl(m[1], pageUrl);
+      if (normalized) found.push(normalized);
     }
 
     const ldMatch = html.match(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/i);
@@ -450,10 +467,7 @@ async function extractArticleImages(articleUrl) {
 
     const artMatch = html.match(/<article[\s\S]*?<\/article>/i);
     const scope = artMatch ? artMatch[0] : html;
-    for (const im of scope.matchAll(/<img[^>]+src=["'](https?:\/\/[^"']+)["']/gi)) {
-      if (im[1]) found.push(im[1]);
-      if (found.length >= 8) break;
-    }
+    found.push(...extractImageSourceCandidates(scope, pageUrl));
 
     return Array.from(new Set(found)).filter((u) => !isBlockedImageUrl(u) && !BAD_IMG_URL.test(u));
   } catch {
@@ -518,7 +532,7 @@ async function searchWikimediaCommons(query, maxPerQuery = 15) {
   try {
     const res = await fetch(apiUrl, { headers: { 'User-Agent': BOT_UA }, signal: AbortSignal.timeout(9000) });
     if (!res.ok) {
-      console.warn(`[Thumbnail][Search] provider=wikimedia status=${res.status} query="${query}".`);
+      console.warn(`[Thumbnail][Search] provider=wikimedia status=${res.status} query="${query}"; continuing with Wikipedia and web-image fallbacks.`);
       return [];
     }
     const json = await res.json();
@@ -533,8 +547,8 @@ async function searchWikimediaCommons(query, maxPerQuery = 15) {
        if (isBlockedImageUrl(info.thumburl || info.url) || /(svg|map|diagram|chart|logo|icon|flag|emblem|coat_of_arms|signature|seal|meme|quote|reaction|funny|joke|comic|cartoon|gif)/.test(titleLow) || NEGATIVE_BLOCKLIST.test(titleLow)) continue;
        if (info.size && info.size < 20000) continue;
        if ((info.width && info.width < 600) || (info.height && info.height < 600)) continue;
-      const candidateUrl = info.thumburl || info.url;
-      if (candidateUrl) results.push({ url: candidateUrl, title: p.title });
+       const candidateUrl = normalizeImageUrl(info.thumburl || info.url, 'https://commons.wikimedia.org/');
+       if (candidateUrl) results.push({ url: candidateUrl, title: p.title });
     }
     console.info(`[Thumbnail][Search] provider=wikimedia query="${query}" candidates=${results.length}.`);
     return results;
@@ -567,7 +581,7 @@ async function verifyImageWithGeminiVision(buf, mime, headline, { allowOnApiErro
     console.warn(`[Thumbnail][Vision] API unavailable; ${allowOnApiError ? 'allowing trusted editorial candidate' : 'rejecting unverified web candidate'}.`);
     return { approved: allowOnApiError, reason: 'Gemini Vision unavailable' };
   }
-  const models = Array.from(new Set([CONFIG.GEMINI_MODEL, 'gemini-2.5-flash', 'gemini-2.0-flash']));
+  const models = Array.from(new Set([CONFIG.GEMINI_MODEL, ...CONFIG.GEMINI_FALLBACK_MODELS]));
   const b64 = buf.toString('base64');
 
   for (const visionKey of visionKeys) for (const model of models) {
@@ -669,7 +683,7 @@ export async function generateContextImageQueries(title, category = '', feedback
   const hintLine = feedbackHint ? `\nPrevious photo rejected: "${feedbackHint}". Adjust queries.` : '';
   const prompt = `Given Hindi news headline (${category}): "${title}"${hintLine}
 Return valid JSON: {"queries": ["3 specific English Wikimedia Commons photo queries"], "fallbackSubject": "Main English Wikipedia entity"}`;
-  const models = [CONFIG.GEMINI_MODEL, 'gemini-2.5-flash', 'gemini-2.0-flash'];
+  const models = [CONFIG.GEMINI_MODEL, ...CONFIG.GEMINI_FALLBACK_MODELS];
   for (const model of models) {
     try {
       const res = await fetch(
@@ -714,6 +728,11 @@ export async function fetchContextMatchedRealPhoto(
   let sourceVisionChecks = 0;
 
   const tryImage = async (url, label, query = '') => {
+    url = normalizeImageUrl(url);
+    if (!url) {
+      console.info(`[Thumbnail][Candidate] rejected source=${label} reason=invalid-image-url.`);
+      return;
+    }
     const host = safeImageHost(url);
     if (!url || photos.length >= targetCount || visionChecks >= maxVisionChecks || seenUrls.has(url)) return;
     if (isBlockedImageUrl(url)) {
@@ -843,7 +862,11 @@ export async function fetchContextMatchedRealPhoto(
 /** Uploads an optimized thumbnail to the public assets repository when configured. */
 export async function uploadThumbnailToAssets(imageUrl, title = '') {
   const token = process.env.GH_ASSETS_TOKEN || '';
-  if (!token) return { url: imageUrl, uploaded: false, reason: 'GH_ASSETS_TOKEN is not configured' };
+  if (!token) return {
+    url: imageUrl,
+    uploaded: false,
+    reason: 'GH_ASSETS_TOKEN is missing; add that repository secret with Contents: Read and write access to news-yatra-assets'
+  };
   const match = String(imageUrl || '').match(/^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/);
   if (!match) return { url: imageUrl, uploaded: false, reason: 'Thumbnail is not a JPEG data URI' };
   const buffer = Buffer.from(match[1], 'base64');
@@ -874,7 +897,12 @@ export async function uploadThumbnailToAssets(imageUrl, title = '') {
         const publicUrl = data.content?.download_url || `https://raw.githubusercontent.com/${ASSET_REPOSITORY}/main/${path}`;
         return { url: publicUrl, uploaded: true, size: buffer.length, path };
       }
-      if (response.status !== 429 && response.status < 500) return { url: imageUrl, uploaded: false, reason: `GitHub Assets API returned HTTP ${response.status}` };
+      if (response.status !== 429 && response.status < 500) {
+        const reason = response.status === 401 || response.status === 403
+          ? `GitHub Assets API returned HTTP ${response.status}; GH_ASSETS_TOKEN needs Contents: Read and write access to news-yatra-assets`
+          : `GitHub Assets API returned HTTP ${response.status}`;
+        return { url: imageUrl, uploaded: false, reason };
+      }
     } catch { /* Retry without logging headers or request secrets. */ }
     await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
   }

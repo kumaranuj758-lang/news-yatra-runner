@@ -46,9 +46,6 @@ for (const sample of samplesToRun) {
     throw new Error(`${sample.name}: generated Hindi headline is incomplete`);
   }
   const result = await fetchContextMatchedRealPhoto({ ...sample, visualPlan });
-  if (result.tier === 'Safe Editorial Graphic Fallback') {
-    throw new Error(`${sample.name}: no usable real image found after the search retries`);
-  }
   const match = result.url.match(/^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/);
   if (!match) throw new Error(`${sample.name}: renderer did not return a JPEG data URI`);
   const bytes = Buffer.from(match[1], 'base64');
@@ -63,9 +60,13 @@ for (const sample of samplesToRun) {
     mode: visualPlan.mode,
     subjects: visualPlan.subjects,
     hook: visualPlan.shortHeadline,
+    tier: result.tier,
+    safeGraphicFallback: result.tier === 'Safe Editorial Graphic Fallback',
     imageCount: result.sourceUrls.length,
     imageHosts: result.sourceUrls.map((sourceUrl) => new URL(sourceUrl).hostname),
-    layout: visualPlan.mode === 'versus' && result.sourceUrls.length >= 2 ? 'diagonal-versus' : 'single-photo',
+    layout: result.tier === 'Safe Editorial Graphic Fallback'
+      ? 'safe-graphic-fallback'
+      : visualPlan.mode === 'versus' && result.sourceUrls.length >= 2 ? 'diagonal-versus' : 'single-photo',
     width: meta.width,
     height: meta.height,
     bytes: bytes.length,

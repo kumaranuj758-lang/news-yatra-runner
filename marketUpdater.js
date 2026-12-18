@@ -34,8 +34,10 @@ export async function updateMarketJson() {
     fs.mkdirSync('./data', { recursive: true });
     fs.writeFileSync('./data/market.json', JSON.stringify(payload, null, 2));
 
-    const ghToken = process.env.GH_ASSETS_TOKEN || process.env.GITHUB_TOKEN;
-    if (ghToken) {
+    const ghToken = process.env.GH_ASSETS_TOKEN || '';
+    if (!ghToken) {
+      console.warn('[Market] GH_ASSETS_TOKEN is missing; cross-repository market.json upload skipped. Set that secret with Contents: Read and write access to news-yatra-assets.');
+    } else {
       const apiUrl = 'https://api.github.com/repos/kumaranuj758-lang/news-yatra-assets/contents/market.json';
       const ghHeaders = {
         Authorization: `Bearer ${ghToken}`,
@@ -58,7 +60,10 @@ export async function updateMarketJson() {
       if (putRes.ok) {
         console.log(`[Market] Updated market.json: Sensex=${payload.sensex}, Nifty=${payload.nifty}, Gold=${payload.gold24k10g}`);
       } else {
-        console.warn(`[Market] GitHub update skipped (${putRes.status}); previous market.json preserved.`);
+        const permissionHint = putRes.status === 401 || putRes.status === 403
+          ? ' GH_ASSETS_TOKEN needs Contents: Read and write access to news-yatra-assets.'
+          : '';
+        console.warn(`[Market] GitHub update skipped (${putRes.status}); previous market.json preserved.${permissionHint}`);
       }
     }
     return payload;
