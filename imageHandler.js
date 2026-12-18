@@ -5,6 +5,7 @@ import { loadUsedImageRegistry, isImageDuplicate, recordUsedImage } from './imag
 
 const BOT_UA = 'NewsYatraBot/1.0 (https://newsyatraofficial.blogspot.com; contact: kumaranuj758@gmail.com)';
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+const MEME_USER_UPLOAD_DOMAINS = /(^|\.)(pinterest|pinimg|imgflip|knowyourmeme|memegenerator|giphy|tenor|redd\.it|reddit|tumblr|wattpad|quora|memedroid|ifunny)(\.|$)/i;
 const BLOCKED_DOMAINS = /(shutterstock|istockphoto|istock|getty(?:images)?|alamy|123rf|dreamstime|depositphotos|vecteezy|adobe\.com|stock\.adobe|canva\.com|gstatic\.com\/images|lh3\.googleusercontent\.com\/J6_coFbogxhRI9iM864NL_liGXvsQp2AupsKei7z0cNNfDvGUmWUy20nuUhkREQyrpY4bEeIBuc)/i;
 const BAD_IMG_URL = /(logo|favicon|icon|avatar|placeholder|default|sprite|badge|blank\.gif|1x1|\.svg)/i;
 const NEGATIVE_BLOCKLIST = /(couple|romance|love|kiss|hug|model|fashion|glamour|wedding|beach|party|bikini|selfie|dating|bride|groom|honeymoon)/i;
@@ -42,25 +43,44 @@ function deriveHindiHook(title = '', category = '') {
   const text = String(title || '');
   if (/मोदी/.test(text) && /राहुल गांधी/.test(text)) return 'मोदी बनाम राहुल गांधी';
   if (/मोदी/.test(text) && /(ट्रेन|रेल|उद्घाटन)/.test(text)) return 'मोदी ने ट्रेन को हरी झंडी';
-  let words = (text.match(/[\u0900-\u097f]+/g) || []).slice(0, 6);
-  if (words.length < 4) words = [...words, ...String(category || 'देश').match(/[\u0900-\u097f]+/g) || [], 'बड़ी', 'ख़बर'];
-  return words.slice(0, 6).join(' ') || 'देश की बड़ी ख़बर आज';
+  if (/(virat|kohli|विराट|कोहली)/i.test(text) && /(cricket|odi|वनडे|क्रिकेट|भारत|india)/i.test(text)) return 'कोहली पर रहेंगी सबकी नज़रें';
+  if (/(\bind\b|india|भारत).*(\bsl\b|sri lanka|श्रीलंका)|\bsl\b.*\bind\b/i.test(text)) return 'भारत श्रीलंका में होगी टक्कर';
+  const words = (text.match(/[\u0900-\u097f]+/g) || []).slice(0, 6);
+  const hook = words.join(' ');
+  return isCompleteHindiHook(hook) ? hook : 'देश की बड़ी ख़बर आज';
+}
+
+function isCompleteHindiHook(value = '') {
+  const words = String(value).trim().split(/\s+/).filter(Boolean);
+  if (words.length < 3 || words.length > 6 || !/[\u0900-\u097f]/.test(value) || /[A-Za-z]/.test(value)) return false;
+  return !/(?:\s|^)(?:के\s+लिए|के|का|की|में|पर|से|को|और|तथा|हेतु)$/u.test(value.trim());
+}
+
+function isBlockedImageUrl(value = '') {
+  const url = String(value || '');
+  if (BLOCKED_DOMAINS.test(url)) return true;
+  try {
+    return MEME_USER_UPLOAD_DOMAINS.test(new URL(url).hostname.toLowerCase());
+  } catch {
+    return MEME_USER_UPLOAD_DOMAINS.test(url);
+  }
 }
 
 function fallbackSubjects(title = '', category = '') {
   const text = String(title).toLowerCase();
+  if (/(\bind\b|india|भारत)/i.test(text) && /(\bsl\b|sri lanka|श्रीलंका)/i.test(text) && /(odi|वनडे|क्रिकेट|cricket)/i.test(text)) {
+    const subjects = [];
+    if (/(virat|kohli|विराट|कोहली)/i.test(text)) subjects.push('Virat Kohli India cricket');
+    if (/(ahmedabad|अहमदाबाद)/i.test(text) && /(airport|हवाई अड्ड|एयरपोर्ट)/i.test(text)) subjects.push('Ahmedabad airport Indian cricket team');
+    else if (/(ahmedabad|अहमदाबाद)/i.test(text)) subjects.push('Virat Kohli Ahmedabad cricket stadium');
+    subjects.push('India Sri Lanka ODI cricket team');
+    return Array.from(new Set(subjects)).slice(0, 2);
+  }
   if (/मोदी/.test(text) && /राहुल गांधी/.test(text)) return ['Narendra Modi portrait', 'Rahul Gandhi portrait'];
   if (/मोदी/.test(text) && /(ट्रेन|रेल|उद्घाटन)/.test(text)) return ['Modi train inauguration India', 'Narendra Modi railway event'];
   const entities = extractOfficialEntities(title, category).slice(0, 2);
   if (entities.length) return entities.map((entity) => `${entity} news photo`);
-  const cat = String(category).toLowerCase();
-  const topic = /खेल|sports/.test(cat) ? 'Indian sports news photograph'
-    : /गैजेट्स|tech|तकनीक/.test(cat) ? 'Indian technology product news photograph'
-      : /मनोरंजन|entertainment/.test(cat) ? 'Indian entertainment news photograph'
-        : /बिज़नेस|बिजनेस|business/.test(cat) ? 'Indian business and economy news photograph'
-          : /योजना|scheme/.test(cat) ? 'Indian public welfare scheme news photograph'
-            : 'Indian national news photograph';
-  return [topic];
+  return [];
 }
 
 function normalizeVisualPlan(plan = {}, { title = '', category = '' } = {}) {
@@ -81,10 +101,7 @@ function normalizeVisualPlan(plan = {}, { title = '', category = '' } = {}) {
     subjects = [...subjects, ...fallbacks.filter((x) => !subjects.includes(x))].slice(0, 2);
   }
   const hook = String(plan.shortHeadline || '').trim();
-  const hookWords = hook.split(/\s+/).filter(Boolean);
-  const shortHeadline = /[\u0900-\u097f]/.test(hook) && !/[A-Za-z]/.test(hook) && hookWords.length >= 4 && hookWords.length <= 6
-    ? hook
-    : deriveHindiHook(title, category);
+  const shortHeadline = isCompleteHindiHook(hook) ? hook : deriveHindiHook(title, category);
   const accentColor = /^#[0-9a-f]{6}$/i.test(String(plan.accentColor || '')) ? plan.accentColor : '#e11d48';
   return {
     mode,
@@ -105,7 +122,7 @@ function parseModelJson(raw = '') {
 
 /** Plan a visual using Gemini first and Groq as provider fallback. */
 export async function planThumbnailVisual({ title = '', summary = '', category = '' }) {
-  const instruction = `Plan a realistic editorial news thumbnail from this Hindi article. Return JSON only with: mode ("versus" for two people/sides clashing, "event_single" for one person doing a specific action/event, otherwise "topic"), subjects (1 or 2 exact visual search queries in English), shortHeadline (a crisp 4-6 word Devanagari Hindi hook), badge (optional short tag), accentColor (hex). Prefer named people, actual event/action, or the specific product/topic. Do not invent visual facts.\nTitle: ${String(title).slice(0, 500)}\nSummary: ${String(summary).slice(0, 1800)}\nCategory: ${String(category).slice(0, 100)}`;
+  const instruction = `Plan a realistic editorial news thumbnail from this Hindi article. Return JSON only with: mode ("versus" for two people/sides clashing, "event_single" for one person doing a specific action/event, otherwise "topic"), subjects (1 or 2 exact visual search queries in English built from proper nouns/entities in the title or summary; never use generic mood, meme, quote, reaction, or stock phrases), shortHeadline (a complete, punchy 3-6 word Devanagari Hindi phrase that makes sense by itself; never output a fragment and never end with "के लिए", "का", "की", "के", "में", "पर", "से", or "को"), badge (optional short tag), accentColor (hex). Prefer the named people, teams, venue, location, or specific product/event. Do not invent visual facts.\nTitle: ${String(title).slice(0, 500)}\nSummary: ${String(summary).slice(0, 1800)}\nCategory: ${String(category).slice(0, 100)}`;
   const geminiKeys = configuredGeminiKeys();
   if (geminiKeys.length) {
     for (const geminiKey of geminiKeys) {
@@ -322,7 +339,7 @@ async function toOptimizedDataUri(buf) {
 }
 
 async function downloadValidImageBuffer(url, ua = BROWSER_UA, metaTitle = '', registry = null) {
-  if (!url || BLOCKED_DOMAINS.test(url) || BAD_IMG_URL.test(url) || NEGATIVE_BLOCKLIST.test(url) || NEGATIVE_BLOCKLIST.test(metaTitle)) {
+  if (!url || isBlockedImageUrl(url) || BAD_IMG_URL.test(url) || NEGATIVE_BLOCKLIST.test(url) || NEGATIVE_BLOCKLIST.test(metaTitle)) {
     return null;
   }
   if (registry && isImageDuplicate(registry, url)) return null;
@@ -338,6 +355,7 @@ async function downloadValidImageBuffer(url, ua = BROWSER_UA, metaTitle = '', re
       signal: AbortSignal.timeout(10000)
     });
     if (!res.ok) return null;
+    if (isBlockedImageUrl(res.url)) return null;
     const ct = (res.headers.get('content-type') || '').toLowerCase();
     if (ct && !ct.includes('image/') && !ct.includes('octet-stream')) return null;
     const buf = Buffer.from(await res.arrayBuffer());
@@ -392,7 +410,7 @@ async function extractArticleImages(articleUrl) {
       if (found.length >= 8) break;
     }
 
-    return Array.from(new Set(found)).filter((u) => !BLOCKED_DOMAINS.test(u) && !BAD_IMG_URL.test(u));
+    return Array.from(new Set(found)).filter((u) => !isBlockedImageUrl(u) && !BAD_IMG_URL.test(u));
   } catch {
     return [];
   }
@@ -435,7 +453,7 @@ async function searchBingImages(query, max = 5) {
     let m;
     while ((m = murlRe.exec(html)) !== null && results.length < max) {
       const imgUrl = m[1].replace(/\\u0026/g, '&');
-      if (!BLOCKED_DOMAINS.test(imgUrl) && !BAD_IMG_URL.test(imgUrl) && !NEGATIVE_BLOCKLIST.test(imgUrl)) {
+      if (!isBlockedImageUrl(imgUrl) && !BAD_IMG_URL.test(imgUrl) && !NEGATIVE_BLOCKLIST.test(imgUrl)) {
         results.push({ url: imgUrl, title: `Bing: ${query}` });
       }
     }
@@ -459,7 +477,7 @@ async function searchWikimediaCommons(query, maxPerQuery = 15) {
       const titleLow = (p.title || '').toLowerCase();
       const mime = (info.mime || '').toLowerCase();
       if (!['image/jpeg', 'image/png', 'image/webp'].includes(mime)) continue;
-      if (/(svg|map|diagram|chart|logo|icon|flag|emblem|coat_of_arms|signature|seal)/.test(titleLow) || NEGATIVE_BLOCKLIST.test(titleLow)) continue;
+       if (isBlockedImageUrl(info.thumburl || info.url) || /(svg|map|diagram|chart|logo|icon|flag|emblem|coat_of_arms|signature|seal|meme|quote|reaction|funny|joke|comic|cartoon|gif)/.test(titleLow) || NEGATIVE_BLOCKLIST.test(titleLow)) continue;
        if (info.size && info.size < 20000) continue;
        if ((info.width && info.width < 600) || (info.height && info.height < 600)) continue;
       const candidateUrl = info.thumburl || info.url;
@@ -488,9 +506,9 @@ async function fetchWikipediaPageImage(entityTitle) {
 }
 
 async function verifyImageWithGeminiVision(buf, mime, headline) {
-  const prompt = `News headline and target subject: ${headline}. Reply YES only if this is a real, relevant editorial photograph matching that named person/event/topic, with no severe crop of faces. Reply NO for a logo, illustration, unrelated image, visible stock-photo watermark, Getty/Shutterstock agency stamp, or contradictory subject. Answer only YES or NO.`;
+  const prompt = `Is this a real news/editorial photograph relevant to these subjects and this headline: ${headline}? Reply YES only if the image visibly depicts the named person, team, venue, location, or event in the headline. Reply NO if it is a meme, quote graphic, text poster, cartoon, illustration, screenshot, reaction image, unrelated animal/object/person, or unrelated cricket image. Reply with exactly YES or NO and no explanation.`;
   const visionKeys = configuredGeminiKeys();
-  if (!visionKeys.length) return { approved: true, reason: 'Image passed source, watermark-domain, format, and resolution filters; vision key unavailable' };
+  if (!visionKeys.length) return { approved: false, reason: 'Gemini Vision unavailable; image rejected safely' };
   const models = ['gemini-2.5-flash', 'gemini-2.0-flash', CONFIG.GEMINI_MODEL];
   const b64 = buf.toString('base64');
 
@@ -504,7 +522,8 @@ async function verifyImageWithGeminiVision(buf, mime, headline) {
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }, { inlineData: { mimeType: mime, data: b64 } }] }],
             generationConfig: { temperature: 0.1 }
-          })
+          }),
+          signal: AbortSignal.timeout(8000)
         }
       );
       if (res.status === 429 || res.status === 503) {
@@ -515,12 +534,13 @@ async function verifyImageWithGeminiVision(buf, mime, headline) {
       const data = await res.json();
       const reply = (data.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
       if (!reply) continue;
-      return { approved: /^YES\b/i.test(reply), reason: reply };
+      const approved = /^YES$/i.test(reply);
+      return { approved, reason: approved ? 'Gemini Vision approved relevant editorial photo' : 'Gemini Vision rejected candidate' };
     } catch {
       // try next model
     }
   }
-  return { approved: true, reason: 'Trusted official photo (Vision API unavailable)' };
+  return { approved: false, reason: 'Gemini Vision did not return a valid YES; candidate rejected safely' };
 }
 
 async function imageFingerprint(buf) {
@@ -539,7 +559,8 @@ function fingerprintsMatch(left, right) {
 function searchTitleMatchesSubject(label = '', query = '') {
   const nameRules = [
     { query: /rahul\s+gandhi/i, result: /rahul.{0,30}gandhi|gandhi.{0,30}rahul/i, conflict: /narendra.{0,20}modi|modi.{0,20}narendra/i },
-    { query: /narendra\s+modi/i, result: /narendra.{0,20}modi|modi.{0,20}narendra/i, conflict: /rahul.{0,30}gandhi|gandhi.{0,30}rahul/i }
+    { query: /narendra\s+modi/i, result: /narendra.{0,20}modi|modi.{0,20}narendra/i, conflict: /rahul.{0,30}gandhi|gandhi.{0,30}rahul/i },
+    { query: /virat\s+kohli/i, result: /virat.{0,20}kohli|kohli.{0,20}virat|\bkohli\b/i, conflict: /meme|quote|reaction|funny|joke/i }
   ];
   for (const rule of nameRules) {
     if (rule.query.test(query) && (!rule.result.test(label) || rule.conflict.test(label))) return false;
@@ -556,6 +577,7 @@ function extractOfficialEntities(title = '', category = '') {
   if (/(अमित शाह|amit shah)/.test(t)) entities.push('Amit Shah');
   if (/(राहुल गांधी|कांग्रेस|rahul gandhi)/.test(t)) entities.push('Rahul Gandhi');
   if (/(नीतीश|जदयू|nitish)/.test(t)) entities.push('Nitish Kumar');
+  if (/(विराट|कोहली|virat|kohli)/.test(t)) entities.push('Virat Kohli');
   if (/(योगी|आदित्यनाथ|yogi)/.test(t)) entities.push('Yogi Adityanath');
   if (/(मुर्मू|राष्ट्रपति|murmu)/.test(t)) entities.push('Droupadi Murmu', 'Rashtrapati Bhavan');
   if (/(जेडी वेंस|वेंस|जी-20|अमेरिका|jd vance)/.test(t)) entities.push('JD Vance', 'White House');
@@ -617,70 +639,74 @@ export async function fetchContextMatchedRealPhoto(
   const photos = [];
   const seenUrls = new Set();
   const downloadedImages = new Map();
+  const maxVisionChecks = 4;
+  let visionChecks = 0;
 
   const tryImage = async (url, label, query = '') => {
-    if (!url || photos.length >= targetCount || seenUrls.has(url) || BLOCKED_DOMAINS.test(url) || BAD_IMG_URL.test(url)) return;
-    if (label !== 'Article OG image' && !searchTitleMatchesSubject(label, query)) return;
+    if (!url || photos.length >= targetCount || visionChecks >= maxVisionChecks || seenUrls.has(url) || isBlockedImageUrl(url) || BAD_IMG_URL.test(url)) return;
+    seenUrls.add(url);
+    const isSourceImage = label === 'Article OG/RSS image';
+    if (!isSourceImage && !searchTitleMatchesSubject(label, query)) return;
     let dl = downloadedImages.get(url);
     if (dl === undefined) {
       dl = await downloadValidImageBuffer(url, BROWSER_UA, label, registry);
       downloadedImages.set(url, dl || null);
     }
     if (!dl) return;
+    visionChecks++;
     const visionTarget = [title, query].filter(Boolean).join(' | ');
     const verdict = await verifyImageWithGeminiVision(dl.buf, dl.mime, visionTarget);
     if (!verdict.approved) return;
     const fingerprint = await imageFingerprint(dl.buf);
     if (photos.some((photo) => fingerprintsMatch(photo.fingerprint, fingerprint))) {
-      seenUrls.add(url);
       return;
     }
-    seenUrls.add(url);
     photos.push({ buf: dl.buf, url, label, fingerprint });
   };
 
-  // Prefer the article's OG/press image before searching for replacement imagery.
+  // Prefer the article's own RSS/OG/press image before searching for replacement imagery.
   const articleImages = [];
   if (sourceImageUrl) articleImages.push(sourceImageUrl);
   if (sourceUrl) articleImages.push(...await extractArticleImages(sourceUrl));
   for (const url of Array.from(new Set(articleImages))) {
     const query = plan.subjects[photos.length] || plan.subjects[0] || '';
-    await tryImage(url, 'Article OG image', query);
-    if (photos.length >= targetCount) break;
+    await tryImage(url, 'Article OG/RSS image', query);
+    if (photos.length >= targetCount || visionChecks >= maxVisionChecks) break;
   }
 
-  // Search exact subject queries. Retry each provider once after a short backoff.
-  // AI-generated natural-language queries can be too specific for Commons' search index.
-  // Keep concise entity/category queries as a secondary discovery pass without changing the plan.
-  const subjects = Array.from(new Set([...plan.subjects, ...fallbackSubjects(title, category)]));
+  // Google News RSS publisher links are a second source-article image path, before image search.
+  if (photos.length < targetCount && visionChecks < maxVisionChecks) {
+    for (const hit of await searchGoogleNewsArticleImages(title)) {
+      await tryImage(hit.url, 'Article OG/RSS image', plan.subjects[photos.length] || plan.subjects[0] || '');
+      if (photos.length >= targetCount || visionChecks >= maxVisionChecks) break;
+    }
+  }
+
+  // Keep the IND/SL case anchored to named entities from the headline and summary.
+  // Generic category queries are deliberately omitted to avoid meme-heavy results.
+  const targetText = `${title} ${summary}`;
+  const deterministicSubjects = fallbackSubjects(targetText, category);
+  const isIndiaSriLankaOdi = /(\bind\b|india|भारत)/i.test(targetText) && /(\bsl\b|sri lanka|श्रीलंका)/i.test(targetText) && /(odi|वनडे|क्रिकेट|cricket)/i.test(targetText);
+  const subjects = Array.from(new Set(isIndiaSriLankaOdi
+    ? deterministicSubjects
+    : [...plan.subjects, ...deterministicSubjects]));
   for (const subject of subjects) {
-    if (photos.length >= targetCount) break;
+    if (photos.length >= targetCount || visionChecks >= maxVisionChecks) break;
     for (let attempt = 0; attempt < 2 && photos.length < targetCount; attempt++) {
       if (attempt) await new Promise((resolve) => setTimeout(resolve, 350));
       const commons = await searchWikimediaCommons(subject, 12);
       for (const hit of commons) {
         await tryImage(hit.url, hit.title, subject);
-        if (photos.length >= targetCount) break;
+        if (photos.length >= targetCount || visionChecks >= maxVisionChecks) break;
       }
-      if (photos.length >= targetCount) break;
+      if (photos.length >= targetCount || visionChecks >= maxVisionChecks) break;
       if (!SENSITIVE_NATIONAL_RE.test(`${title} ${subject}`)) {
         const webHits = await searchBingImages(subject, 8);
         for (const hit of webHits) {
           await tryImage(hit.url, hit.title, subject);
-          if (photos.length >= targetCount) break;
+          if (photos.length >= targetCount || visionChecks >= maxVisionChecks) break;
         }
       }
-    }
-  }
-
-  // Existing article-specific search queries provide one final image-search retry.
-  if (photos.length < targetCount) {
-    for (const query of (Array.isArray(imageSearchQueries) ? imageSearchQueries : []).slice(0, 2)) {
-      for (const hit of await searchWikimediaCommons(query, 10)) {
-        await tryImage(hit.url, hit.title, query);
-        if (photos.length >= targetCount) break;
-      }
-      if (photos.length >= targetCount) break;
     }
   }
 
