@@ -29,7 +29,7 @@ jobs:
           cache: 'npm'
 
       - name: Install Hindi fonts and FFmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-noto-core fonts-lohit-deva tesseract-ocr python3-opencv python3-pip
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-noto-core fonts-lohit-deva tesseract-ocr tesseract-ocr-hin python3-opencv python3-pip
 
       - name: Install OCR Python binding
         run: |
