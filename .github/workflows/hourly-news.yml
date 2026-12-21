@@ -29,7 +29,12 @@ jobs:
           cache: 'npm'
 
       - name: Install Hindi fonts and FFmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-noto-core fonts-lohit-deva tesseract-ocr python3-opencv python3-pytesseract
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-noto-core fonts-lohit-deva tesseract-ocr python3-opencv python3-pip
+
+      - name: Install OCR Python binding
+        run: |
+          python3 -m pip install --disable-pip-version-check --target "$RUNNER_TEMP/news-yatra-pydeps" pytesseract
+          echo "PYTHONPATH=$RUNNER_TEMP/news-yatra-pydeps${PYTHONPATH:+:$PYTHONPATH}" >> "$GITHUB_ENV"
 
       - name: Install dependencies
         run: npm install
