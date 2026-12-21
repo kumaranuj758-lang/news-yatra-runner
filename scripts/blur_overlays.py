@@ -23,6 +23,7 @@ def _ocr_boxes(frame):
     sample = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else frame
     data = pytesseract.image_to_data(
         cv2.cvtColor(sample, cv2.COLOR_BGR2GRAY),
+        lang="eng+hin",
         config="--psm 11",
         output_type=Output.DICT,
         timeout=8,
