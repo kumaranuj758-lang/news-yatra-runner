@@ -54,6 +54,28 @@ async function readApiJson(response, phase, token) {
   }
 }
 
+async function cleanExternalImage(imageBuffer) {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'news-yatra-clean-'));
+  const inputPath = path.join(directory, 'source.jpg');
+  const outputPath = path.join(directory, 'source-clean.jpg');
+  try {
+    await sharp(imageBuffer, { failOn: 'none' }).rotate().jpeg({ quality: 94 }).toFile(inputPath);
+    const { stdout } = await execFileAsync('python3', [
+      'scripts/blur_overlays.py', 'image', '--input', inputPath, '--output', outputPath
+    ], { timeout: 60000, maxBuffer: 1024 * 1024 });
+    if (stdout.trim()) console.log(stdout.trim());
+    const details = await stat(outputPath);
+    if (!details.size) throw new Error('Cleaner produced an empty image.');
+    console.log('[Media cleaner] Using cleaned source image before Reel framing and headline overlay.');
+    return await readFile(outputPath);
+  } catch (error) {
+    console.warn(`[Media cleaner] WARNING: cleaning failed; continuing with the original source image. Reason: ${error.message}`);
+    return imageBuffer;
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
 async function createReelVideo(imageBuffer, headline) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'news-yatra-reel-'));
   const imagePath = path.join(directory, 'image.jpg');
@@ -165,14 +187,15 @@ export async function publishToFacebook(article, imageUrl) {
   });
   if (!imageResponse.ok) throw new Error(`[Facebook] Image download failed HTTP ${imageResponse.status}.`);
   const imageBuffer = Buffer.from(await imageResponse.arrayBuffer());
+  const cleanedImageBuffer = await cleanExternalImage(imageBuffer);
   const caption = captionFor(article);
 
   let video;
   try {
-    video = await createReelVideo(imageBuffer, article.headline);
+    video = await createReelVideo(cleanedImageBuffer, article.headline);
   } catch (error) {
     console.warn(`[Facebook Reel] Video generation failed; using photo fallback. Reason: ${error.message}`);
-    return publishPhotoFallback(pageId, accessToken, imageBuffer, caption);
+    return publishPhotoFallback(pageId, accessToken, cleanedImageBuffer, caption);
   }
 
   try {
