@@ -2,7 +2,9 @@ name: Hourly Hindi Viral News Publisher
 
 on:
   schedule:
-    - cron: '0 * * * *' # Har 1 ghante mein chalega (UTC)
+    # Stagger the two cron expressions for an approximately 90-minute cadence (UTC).
+    - cron: '0 0,3,6,9,12,15,18,21 * * *'
+    - cron: '30 1,4,7,10,13,16,19,22 * * *'
   workflow_dispatch: # Manual trigger ke liye
 
 concurrency:
