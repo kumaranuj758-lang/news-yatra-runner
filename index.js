@@ -59,6 +59,8 @@ async function main() {
 
   console.log(`[Fetch] Found ${freshCandidates.length} fresh trending stories.`);
   let publishedCount = 0;
+  let facebookFailure = null;
+
   for (const item of freshCandidates) {
     if (publishedCount >= CONFIG.MAX_POSTS_PER_RUN) break;
     try {
@@ -143,9 +145,14 @@ async function main() {
 
       try {
         const fbRes = await publishToFacebook(article, imageUrl);
-        if (fbRes?.id) console.log(`[Facebook] Published photo post ID: ${fbRes.id}`);
+        if (fbRes?.type === 'reel') {
+          console.log(`[Facebook] Reel published: video_id=${fbRes.videoId} video_state=PUBLISHED success=true`);
+        } else if (fbRes?.type === 'photo') {
+          console.warn(`[Facebook] Reel generation failed; published photo fallback post ID: ${fbRes.id}`);
+        }
       } catch (fbErr) {
-        console.warn(`[Facebook] Failed:`, fbErr.message);
+        console.error(`[Facebook] Publishing failed:`, fbErr.message);
+        facebookFailure = fbErr;
       }
       publishedLog.push({
         link: item.link,
@@ -161,6 +168,9 @@ async function main() {
   }
 
   console.log('\n[Done] Run completed.');
+  if (facebookFailure) {
+    throw new Error(`Facebook publishing failed after Blogger publication: ${facebookFailure.message}`);
+  }
 }
 
 main().catch((err) => {

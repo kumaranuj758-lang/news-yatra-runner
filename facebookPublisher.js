@@ -1,46 +1,183 @@
-/**
- * Publish a 120-150 word Hindi news summary with photo (no website link) to Facebook Page
- * Downloads the image and uploads it as multipart/form-data so Wikimedia URLs work reliably.
- */
-export async function publishToFacebook(article, imageUrl) {
-  const pageId = process.env.FB_PAGE_ID;
-  const accessToken = process.env.FB_PAGE_ACCESS_TOKEN;
+import sharp from 'sharp';
+import { execFile } from 'node:child_process';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
 
-  if (!pageId || !accessToken) {
-    console.log('[Facebook] Skipping: FB_PAGE_ID or FB_PAGE_ACCESS_TOKEN not set.');
-    return null;
+const execFileAsync = promisify(execFile);
+const GRAPH_API_VERSION = 'v27.0';
+const USER_AGENT = 'NewsYatra/1.0 (https://newsyatraofficial.blogspot.com)';
+const DEVANAGARI_FONT = '/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf';
+
+function captionFor(article) {
+  const parts = [article.headline];
+  if (article.lead) parts.push(article.lead);
+  else if (article.sections?.[0]?.body) parts.push(article.sections[0].body);
+  return parts.join('\n\n').split(/\s+/).slice(0, 145).join(' ');
+}
+
+function reelHeadline(value, maxLines = 4, maxChars = 23) {
+  const words = String(value || 'ताजा बड़ी खबर').replace(/[\r\n\t]+/g, ' ').split(/\s+/).filter(Boolean);
+  const lines = [];
+  let line = '';
+  for (const word of words) {
+    const next = line ? `${line} ${word}` : word;
+    if ([...next].length <= maxChars || !line) line = next;
+    else {
+      lines.push(line);
+      line = word;
+      if (lines.length === maxLines - 1) break;
+    }
   }
-
-  const summaryParts = [article.headline];
-  if (article.lead) summaryParts.push(article.lead);
-  else if (article.sections?.[0]?.body) summaryParts.push(article.sections[0].body);
-
-  const caption = summaryParts.join('\n\n').split(/\s+/).slice(0, 145).join(' ');
-
-  const imgRes = await fetch(imageUrl, {
-    headers: { 'User-Agent': 'HindiViralNewsPortal/1.0 (https://newsyatraofficial.blogspot.com)' }
-  });
-  if (!imgRes.ok) {
-    throw new Error(`Failed to download image (${imgRes.status}) from ${imageUrl}`);
+  if (line && lines.length < maxLines) lines.push(line);
+  if (lines.length === maxLines && words.join(' ') !== lines.join(' ')) {
+    lines[maxLines - 1] = `${[...lines[maxLines - 1]].slice(0, maxChars - 1).join('')}…`;
   }
-  const imgBuffer = await imgRes.arrayBuffer();
-  const contentType = imgRes.headers.get('content-type') || 'image/jpeg';
-  const blob = new Blob([imgBuffer], { type: contentType });
+  return lines.join('\n');
+}
 
+function safeErrorText(text, token) {
+  const value = String(text || '').slice(0, 1000);
+  return token ? value.split(token).join('[REDACTED]') : value;
+}
+
+async function readApiJson(response, phase, token) {
+  const text = await response.text();
+  if (!response.ok) {
+    throw new Error(`[Facebook Reel] ${phase} HTTP ${response.status}: ${safeErrorText(text, token)}`);
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`[Facebook Reel] ${phase} returned invalid JSON.`);
+  }
+}
+
+async function createReelVideo(imageBuffer, headline) {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'news-yatra-reel-'));
+  const imagePath = path.join(directory, 'image.jpg');
+  const headlinePath = path.join(directory, 'headline.txt');
+  const videoPath = path.join(directory, 'news-yatra-reel.mp4');
+  try {
+    await sharp(imageBuffer, { failOn: 'none' }).rotate().jpeg({ quality: 90 }).toFile(imagePath);
+    await writeFile(headlinePath, reelHeadline(headline), 'utf8');
+    const filters = [
+      'scale=1080:1920:force_original_aspect_ratio=increase',
+      'crop=1080:1920',
+      "zoompan=z='min(zoom+0.0008,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=300:s=1080x1920:fps=25",
+      'drawbox=x=0:y=ih-470:w=iw:h=470:color=black@0.62:t=fill',
+      `drawtext=fontfile=${DEVANAGARI_FONT}:textfile=${headlinePath}:fontcolor=white:fontsize=54:line_spacing=16:x=(w-text_w)/2:y=h-400`
+    ].join(',');
+    await execFileAsync('ffmpeg', [
+      '-hide_banner', '-loglevel', 'error', '-y',
+      '-loop', '1', '-framerate', '25', '-i', imagePath,
+      '-vf', filters, '-frames:v', '300',
+      '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23',
+      '-pix_fmt', 'yuv420p', '-movflags', '+faststart', videoPath
+    ], { timeout: 120000, maxBuffer: 1024 * 1024 });
+    const details = await stat(videoPath);
+    if (!details.size) throw new Error('FFmpeg produced an empty MP4.');
+    console.log(`[Facebook Reel] MP4 generated: 1080x1920, 12 seconds, ${details.size} bytes.`);
+    return { directory, videoPath };
+  } catch (error) {
+    await rm(directory, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function publishPhotoFallback(pageId, accessToken, imageBuffer, caption) {
   const form = new FormData();
-  form.append('source', blob, 'news.jpg');
+  form.append('source', new Blob([imageBuffer], { type: 'image/jpeg' }), 'news.jpg');
   form.append('caption', caption);
   form.append('access_token', accessToken);
-
-  const res = await fetch(`https://graph.facebook.com/v21.0/${pageId}/photos`, {
+  const response = await fetch(`https://graph.facebook.com/${GRAPH_API_VERSION}/${pageId}/photos`, {
     method: 'POST',
     body: form
   });
+  const result = await readApiJson(response, 'photo fallback', accessToken);
+  if (!result.id && !result.post_id) throw new Error('[Facebook] Photo fallback returned no post ID.');
+  return { type: 'photo', id: result.post_id || result.id };
+}
 
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Facebook Graph API error (${res.status}): ${errText}`);
+async function publishReel(pageId, accessToken, videoPath, article, caption) {
+  const startForm = new URLSearchParams({ upload_phase: 'start', access_token: accessToken });
+  const startResponse = await fetch(`https://graph.facebook.com/${GRAPH_API_VERSION}/${pageId}/video_reels`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: startForm
+  });
+  const start = await readApiJson(startResponse, 'upload start', accessToken);
+  const videoId = String(start.video_id || '');
+  if (!videoId) throw new Error('[Facebook Reel] Upload start returned no video_id.');
+
+  const uploadUrl = start.upload_url || `https://rupload.facebook.com/video-upload/${GRAPH_API_VERSION}/${videoId}`;
+  const parsedUploadUrl = new URL(uploadUrl);
+  if (parsedUploadUrl.protocol !== 'https:' || parsedUploadUrl.hostname !== 'rupload.facebook.com') {
+    throw new Error('[Facebook Reel] Upload start returned an unexpected upload host.');
+  }
+  const videoBuffer = await readFile(videoPath);
+  const uploadResponse = await fetch(uploadUrl, {
+    method: 'POST',
+    headers: {
+      Authorization: `OAuth ${accessToken}`,
+      offset: '0',
+      file_size: String(videoBuffer.length),
+      'Content-Type': 'application/octet-stream'
+    },
+    body: videoBuffer
+  });
+  if (!uploadResponse.ok) {
+    const details = await uploadResponse.text();
+    throw new Error(`[Facebook Reel] binary upload HTTP ${uploadResponse.status}: ${safeErrorText(details, accessToken)}`);
   }
 
-  return await res.json();
+  const finishForm = new URLSearchParams({
+    access_token: accessToken,
+    video_id: videoId,
+    upload_phase: 'finish',
+    video_state: 'PUBLISHED',
+    title: String(article.headline || 'News Yatra').slice(0, 100),
+    description: `${caption}\n\n#NewsYatra #HindiNews #IndiaNews #Reels`
+  });
+  const finishResponse = await fetch(`https://graph.facebook.com/${GRAPH_API_VERSION}/${pageId}/video_reels`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: finishForm
+  });
+  const finished = await readApiJson(finishResponse, 'publish finish', accessToken);
+  if (finished.success !== true) {
+    throw new Error(`[Facebook Reel] Publish finish did not return success=true (video_id=${videoId}).`);
+  }
+  return { type: 'reel', videoId, success: true, videoState: 'PUBLISHED' };
+}
+
+export async function publishToFacebook(article, imageUrl) {
+  const pageId = process.env.FB_PAGE_ID;
+  const accessToken = process.env.FB_PAGE_ACCESS_TOKEN;
+  if (!pageId || !accessToken) {
+    throw new Error('[Facebook] FB_PAGE_ID or FB_PAGE_ACCESS_TOKEN is not configured.');
+  }
+
+  const imageResponse = await fetch(imageUrl, {
+    headers: { 'User-Agent': USER_AGENT },
+    signal: AbortSignal.timeout(30000)
+  });
+  if (!imageResponse.ok) throw new Error(`[Facebook] Image download failed HTTP ${imageResponse.status}.`);
+  const imageBuffer = Buffer.from(await imageResponse.arrayBuffer());
+  const caption = captionFor(article);
+
+  let video;
+  try {
+    video = await createReelVideo(imageBuffer, article.headline);
+  } catch (error) {
+    console.warn(`[Facebook Reel] Video generation failed; using photo fallback. Reason: ${error.message}`);
+    return publishPhotoFallback(pageId, accessToken, imageBuffer, caption);
+  }
+
+  try {
+    return await publishReel(pageId, accessToken, video.videoPath, article, caption);
+  } finally {
+    await rm(video.directory, { recursive: true, force: true });
+  }
 }
