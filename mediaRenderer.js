@@ -7,10 +7,22 @@ async function chromiumInstance() {
   return chromium.launch({ headless: true, args: ['--no-sandbox'] });
 }
 
-function cleanWords(value, maxWords = 12) {
-  const words = String(value || '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
-  const kept = words.slice(0, maxWords);
-  return kept.join(' ') + (words.length > kept.length ? '…' : '');
+function cleanWords(value, maxWords = 10) {
+  const clean = String(value || '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/(?:\*\*|__|~~|^\s{0,3}#{1,6}\s*)/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) return '';
+  const complete = (clean.match(/[^।.!?]+[।.!?]+|[^।.!?]+$/g) || []).map((part) => part.trim()).filter(Boolean)[0] || clean;
+  const completeWords = complete.split(/\s+/).filter(Boolean);
+  if (completeWords.length <= maxWords) return /[।.!?]$/.test(complete) ? complete : complete + '।';
+  const pieces = complete.split(/[,;:]/).map((part) => part.trim()).filter(Boolean);
+  const shortPiece = pieces.find((part) => part.split(/\s+/).filter(Boolean).length <= maxWords);
+  if (shortPiece) return /[।.!?]$/.test(shortPiece) ? shortPiece : shortPiece + '।';
+  const kept = completeWords.slice(0, maxWords);
+  while (kept.length > 1 && /^(कई|और|लेकिन|जबकि|जो|कि|के|की|का|में|पर|से|को|है|थे|थी|रहा|रही|ने|भी)$/u.test(kept[kept.length - 1])) kept.pop();
+  return kept.join(' ') + '।';
 }
 
 function baseStyles() {
@@ -25,7 +37,7 @@ export async function renderFeedBannerJpeg(cleanedImageBuffer, article, bucket) 
   const labels = {
     'Entertainment & High-TRP': 'ENTERTAINMENT',
     'Viral & Trending India': 'VIRAL NEWS',
-    'National / Breaking & Utility': 'BREAKING',
+    'National / Breaking & Utility': 'NATIONAL / BREAKING',
     'Sports / Tech / Auto / Business': 'SPORTS & TECH'
   };
   const label = labels[bucket] || 'BREAKING';
@@ -63,9 +75,9 @@ export async function renderFeedBannerJpeg(cleanedImageBuffer, article, bucket) 
       const ctx = canvas.getContext('2d');
       const head = document.getElementById('headline');
       const fontFamily = '"Noto Sans Devanagari", sans-serif';
-      const words = String(title || '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+      const words = String(title || '').replace(/(?:\.{3,}|…)/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
       let chosen = null;
-      for (const size of [76, 74, 72, 70, 68]) {
+      for (const size of [56, 54, 52, 50, 48, 46, 44]) {
         ctx.font = '800 ' + size + 'px ' + fontFamily;
         const lines = [];
         let line = [];
@@ -80,16 +92,11 @@ export async function renderFeedBannerJpeg(cleanedImageBuffer, article, bucket) 
         if (lines.length <= 3) { chosen = { size, lines }; break; }
         chosen = { size, lines };
       }
-      if (!chosen) chosen = { size: 68, lines: [words] };
-      let lines = chosen.lines;
-      if (lines.length > 3) {
-        const tail = words.slice(-3);
-        const prefix = words.slice(0, Math.max(1, words.length - tail.length));
-        lines = [prefix, tail];
-        ctx.font = '800 68px ' + fontFamily;
-        while (lines[0].length > 1 && ctx.measureText(lines[0].join(' ') + '…').width > 952) lines[0].pop();
-        lines[0].push('…');
-        chosen.size = 68;
+      if (!chosen) chosen = { size: 44, lines: [words] };
+      const lines = chosen.lines;
+      const headlineFits = lines.length >= 1 && lines.length <= 3;
+      if (!headlineFits) {
+        return { headlineLines: lines.length, fontSize: chosen.size, summaryText: '', headlineFits: false, fits: false, fontLoaded: document.fonts.check('800 44px "Noto Sans Devanagari"') };
       }
       const highlightFrom = Math.max(0, words.length - (words.length > 5 ? 3 : 2));
       let wordIndex = 0;
@@ -99,7 +106,7 @@ export async function renderFeedBannerJpeg(cleanedImageBuffer, article, bucket) 
         for (let i = 0; i < lineWords.length; i += 1) {
           const word = lineWords[i];
           const span = document.createElement('span');
-          if (wordIndex >= highlightFrom && word !== '…') span.className = 'highlight';
+          if (wordIndex >= highlightFrom) span.className = 'highlight';
           span.textContent = (i ? ' ' : '') + word;
           row.appendChild(span);
           wordIndex += 1;
@@ -137,22 +144,29 @@ export async function renderFeedBannerJpeg(cleanedImageBuffer, article, bucket) 
       const bulletRoot = document.getElementById('bullets');
       ctx.font = '600 33px ' + fontFamily;
       for (const value of points.slice(0, 3)) {
-        let pointWords = String(value || '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean).slice(0, 12);
-        while (pointWords.length > 1 && ctx.measureText(pointWords.join(' ')).width > 910) pointWords.pop();
+        const pointText = String(value || '').replace(/\s+/g, ' ').trim();
         const row = document.createElement('div');
         row.className = 'bullet';
         const dot = document.createElement('span');
         dot.className = 'dot';
         dot.textContent = '•';
         const text = document.createElement('span');
-        text.textContent = pointWords.join(' ') + (String(value || '').trim().split(/\s+/).length > pointWords.length ? '…' : '');
+        let pointSize = 33;
+        while (pointSize > 24) {
+          ctx.font = '600 ' + pointSize + 'px ' + fontFamily;
+          if (ctx.measureText(pointText).width <= 910) break;
+          pointSize -= 1;
+        }
+        row.style.fontSize = pointSize + 'px';
+        text.textContent = pointText;
         row.append(dot, text);
         bulletRoot.appendChild(row);
       }
       const rect = bulletRoot.getBoundingClientRect();
       const footer = document.querySelector('.footer').getBoundingClientRect();
-      return { headlineLines: lines.length, fontSize: chosen.size, summaryText: renderedSummary, fits: rect.bottom <= footer.top - 12, fontLoaded: document.fonts.check('800 72px "Noto Sans Devanagari"') };
+      return { headlineLines: lines.length, fontSize: chosen.size, headlineFits: true, summaryText: renderedSummary, fits: rect.bottom <= footer.top - 24, fontLoaded: document.fonts.check('800 72px "Noto Sans Devanagari"') };
     }, { title: article.headline || '', summary: shortDetail, points: bullets.slice(0, 3).map((point) => cleanWords(point, 12)) });
+    if (!layout.headlineFits) throw new Error('Feed banner headline cannot fit fully within three lines at 44px.');
     if (!layout.fits) throw new Error('Feed banner text exceeds the card safe area.');
     await page.screenshot({ path: bannerPath, type: 'jpeg', quality: 92, fullPage: false });
     console.log('[Banner renderer] Chromium layout: 1080x1350, Noto Sans Devanagari ready=' + layout.fontLoaded + ', headline lines=' + layout.headlineLines + ', font=' + layout.fontSize + 'px.');
