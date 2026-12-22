@@ -41,7 +41,7 @@ export async function renderFeedBannerJpeg(cleanedImageBuffer, article, bucket) 
     'Sports / Tech / Auto / Business': 'SPORTS & TECH'
   };
   const label = labels[bucket] || 'BREAKING';
-  const bullets = (article.sections || []).map((section) => section.heading || section.body || '').filter(Boolean);
+  const bullets = [...(article.keyTakeaways || []), ...(article.sections || []).map((section) => section.heading || section.body || '')].filter(Boolean);
   while (bullets.length < 3) bullets.push(article.lead || article.headline || 'पूरी खबर पढ़ें');
   const rawShortDetail = String(article.shortSummary || article.lead || article.sections?.[0]?.body || '')
     .replace(/<[^>]*>/g, ' ')
