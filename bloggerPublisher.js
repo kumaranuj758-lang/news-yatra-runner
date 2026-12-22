@@ -101,7 +101,7 @@ export function buildArticleHtml(article, imageUrl, entityPhotos = []) {
     const bullets = article.keyTakeaways.map((t) => `<li style="margin-bottom: 6px;">${t}</li>`).join('');
     bodyParts.push(`
 <div style="background: #fef2f2; border-left: 4px solid #b91c1c; padding: 14px 18px; margin: 18px 0; border-radius: 6px;">
-  <strong style="color: #991b1b; font-size: 16px; display: block; margin-bottom: 8px;">खास बातें (Key Takeaways):</strong>
+  <strong style="color: #991b1b; font-size: 16px; display: block; margin-bottom: 8px;">खास बातें:</strong>
   <ul style="margin: 0; padding-left: 20px; color: #1f2937; font-size: 16px; line-height: 1.7;">${bullets}</ul>
 </div>`);
   }
@@ -120,15 +120,15 @@ export function buildArticleHtml(article, imageUrl, entityPhotos = []) {
 
   if (article.faqs?.length) {
     const faqHtml = article.faqs.map((f) => `<div style="margin-bottom:12px;"><strong style="color:#111827;">प्र. ${f.q}</strong><p style="margin:4px 0 0 0;color:#374151;font-size:16px;">उ. ${f.a}</p></div>`).join('');
-    bodyParts.push(`<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:16px;margin:22px 0;"><h3 style="color:#b91c1c;margin:0 0 12px 0;font-size:19px;">अक्सर पूछे जाने वाले सवाल (FAQs)</h3>${faqHtml}</div>`);
+    bodyParts.push(`<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:16px;margin:22px 0;"><h3 style="color:#b91c1c;margin:0 0 12px 0;font-size:19px;">अक्सर पूछे जाने वाले सवाल</h3>${faqHtml}</div>`);
   }
 
   if (article.ending) {
     bodyParts.push(`<p style="font-size: 17px; line-height: 1.85; color: #1f2937; margin-top: 18px; font-weight: 500;">${article.ending}</p>`);
   }
 
-  const srcText = article.source ? `<strong>स्रोत (Source):</strong> ${article.source} &amp; News Yatra Research Desk` : '<strong>स्रोत:</strong> News Yatra Editorial Desk';
-  bodyParts.push(`<div style="background:#f1f5f9;border:1px solid #cbd5e1;border-radius:8px;padding:12px 14px;margin:18px 0;font-size:13px;color:#334155;">${srcText} • <a href="mailto:kumaranuj758@gmail.com?subject=${encodeURIComponent('Correction Request: ' + (article.headline || ''))}" style="color:#b91c1c;font-weight:700;text-decoration:underline;">🚩 इस खबर में त्रुटि बताएं (Report Error)</a></div>`);
+  const srcText = article.source ? `<strong>स्रोत:</strong> ${article.source} &amp; News Yatra Research Desk` : '<strong>स्रोत:</strong> News Yatra Editorial Desk';
+  bodyParts.push(`<div style="background:#f1f5f9;border:1px solid #cbd5e1;border-radius:8px;padding:12px 14px;margin:18px 0;font-size:13px;color:#334155;">${srcText} • <a href="mailto:kumaranuj758@gmail.com?subject=${encodeURIComponent('Correction Request: ' + (article.headline || ''))}" style="color:#b91c1c;font-weight:700;text-decoration:underline;">🚩 इस खबर में त्रुटि बताएं</a></div>`);
 
   const shortText = (article.shortSummary || article.lead || '').trim();
   const shortHtml = shortText
@@ -141,7 +141,7 @@ export function buildArticleHtml(article, imageUrl, entityPhotos = []) {
   const html = bannerHtml + '\n' + cleanShort + '\n' + cleanLong;
   const heroCount = (html.match(/<img\b/gi) || []).length;
   if (heroCount !== 1) throw new Error('Blogger HTML must contain exactly one hero image; found ' + heroCount + '.');
-  return html;;
+  return html;
 }
 
 /**
