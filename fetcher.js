@@ -126,16 +126,21 @@ async function fetchGoogleNewsTrending(cutoffTime) {
  * Search Google News RSS for a specific keyword/headline to gather facts
  */
 export async function gatherFactsFromGoogleNews(query) {
-  const cleanQuery = query.replace(/[^\p{L}\p{N}\s]/gu, ' ').trim().split(/\s+/).slice(0, 8).join(' ');
+  const cleanQuery = String(query || '').replace(/[^\\p{L}\\p{N}\\s]/gu, ' ').trim().split(/\\s+/).slice(0, 8).join(' ');
+  if (!cleanQuery) return '';
   const searchUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(cleanQuery)}&hl=hi&gl=IN&ceid=IN:hi`;
   try {
     const feed = await parser.parseURL(searchUrl);
-    const facts = (feed.items || []).slice(0, 5).map((item, idx) => {
-      return `${idx + 1}. ${item.title} (${item.pubDate || ''})\n   ${item.contentSnippet || ''}`;
-    });
-    return facts.join('\n');
+    const facts = (feed.items || []).map((item) => {
+      const title = String(item.title || '').replace(/<[^>]*>/g, ' ').trim();
+      const snippet = String(item.contentSnippet || item.content || item.description || '').replace(/<[^>]*>/g, ' ').replace(/\\s+/g, ' ').trim();
+      if (!title || snippet.length < 30) return '';
+      return `Publisher report: ${title} (${item.pubDate || ''})\\nVerified source text: ${snippet.slice(0, 1200)}`;
+    }).filter(Boolean).slice(0, 2);
+    return facts.join('\\n\\n');
   } catch (err) {
-    console.warn('[Facts] Google News search failed:', err.message);
+    const status = String(err?.statusCode || err?.status || '').match(/\\d{3}/)?.[0];
+    console.warn('[Facts] Google News RSS unavailable; reason=' + (status ? 'HTTP ' + status : err?.name || 'request failed'));
     return '';
   }
 }
