@@ -1,6 +1,6 @@
 import fs from 'fs';
 import { CONFIG } from './config.js';
-import { getTrendingNews, gatherFactsFromGoogleNews, fetchTrendingByCategory, prioritizeNewsStories } from './fetcher.js';
+import { gatherFactsFromGoogleNews, fetchStoriesByRotationBucket, prioritizeNewsStories, ROTATION_BUCKETS } from './fetcher.js';
 import { generateHindiArticle, enforceSingleCategory } from './geminiWriter.js';
 import { getBloggerClient, publishToBlogger, buildArticleHtml } from './bloggerPublisher.js';
 import { fetchRecentUsedImages, fetchFourTierImage, fetchEntityPhoto, generateSafeEditorialGraphic, uploadThumbnailToAssets } from './imageHandler.js';
@@ -47,25 +47,33 @@ async function main() {
   }
   const publishedLinks = new Set(publishedLog.map((x) => x.link));
 
-  const recentRes = await blogger.posts.list({ blogId: CONFIG.BLOG_ID, maxResults: 6, status: 'LIVE' });
-  const recentLabels = new Set((recentRes.data.items || []).slice(0, 5).flatMap((p) => p.labels || []));
-  const rotationOrder = ['खेल', 'मनोरंजन', 'गैजेट्स', 'बिज़नेस', 'सरकारी योजनाएं', 'नौकरी और रिजल्ट', 'राज्य', 'देश', 'धर्म', 'विदेश'];
-  const targetCategory = rotationOrder.find((c) => !recentLabels.has(c)) || rotationOrder[0];
+  const lastRotationBucket = publishedLog[publishedLog.length - 1]?.rotationBucket;
+  const lastBucketIndex = ROTATION_BUCKETS.indexOf(lastRotationBucket);
+  const startBucketIndex = lastBucketIndex >= 0
+    ? (lastBucketIndex + 1) % ROTATION_BUCKETS.length
+    : publishedLog.length % ROTATION_BUCKETS.length;
+  let selectedBucket = ROTATION_BUCKETS[startBucketIndex];
+  let freshCandidates = [];
 
-  console.log(`[Rotation] Target category: ${targetCategory} (recent labels: ${Array.from(recentLabels).join(', ')})`);
-  const catStories = await fetchTrendingByCategory(targetCategory);
-  const entertainmentStories = targetCategory === 'मनोरंजन'
-    ? catStories
-    : await fetchTrendingByCategory('मनोरंजन');
-  const trending = catStories.length ? catStories : await getTrendingNews();
-  const seenLinks = new Set();
-  const freshCandidates = prioritizeNewsStories([...entertainmentStories, ...trending].filter((item) => {
-    if (!item.link || publishedLinks.has(item.link) || seenLinks.has(item.link)) return false;
-    seenLinks.add(item.link);
-    return true;
-  }));
+  for (let offset = 0; offset < ROTATION_BUCKETS.length; offset += 1) {
+    const bucket = ROTATION_BUCKETS[(startBucketIndex + offset) % ROTATION_BUCKETS.length];
+    const bucketLinks = new Set();
+    const bucketFresh = prioritizeNewsStories((await fetchStoriesByRotationBucket(bucket)).filter((item) => {
+      if (!item.link || publishedLinks.has(item.link) || bucketLinks.has(item.link)) return false;
+      bucketLinks.add(item.link);
+      return true;
+    }));
+    if (bucketFresh.length) {
+      selectedBucket = bucket;
+      freshCandidates = bucketFresh;
+      break;
+    }
+    console.log(`[Rotation] No fresh unseen RSS articles for bucket: ${bucket}`);
+  }
 
-  console.log(`[Fetch] Found ${freshCandidates.length} fresh trending stories.`);
+  console.log(`SELECTED_CATEGORY=${selectedBucket}`);
+  console.log(`SELECTED_TITLE=${freshCandidates[0]?.title || 'NONE (no fresh unseen articles)'}`);
+  console.log(`[Fetch] Found ${freshCandidates.length} fresh trending stories in selected bucket.`);
   if (freshCandidates.length) {
     console.log(`[Priority] #1 score=${freshCandidates[0].priorityScore} title="${freshCandidates[0].title}" category=${freshCandidates[0].category || 'general'}`);
   }
@@ -82,7 +90,7 @@ async function main() {
         console.log(`[Skipped - AdSense Policy] "${item.title}" (${article.reason})`);
         continue;
       }
-      const verifiedCat = enforceSingleCategory(article.headline, article.lead, article.primaryCategory || targetCategory);
+      const verifiedCat = enforceSingleCategory(article.headline, article.lead, article.primaryCategory || item.category || 'देश');
       const imageSummary = [item.snippet, article.lead, ...(article.sections || []).map((section) => `${section.heading || ''} ${section.body || ''}`)]
         .filter(Boolean).join(' ').slice(0, 1800);
       const history = await fetchRecentUsedImages(blogger);
@@ -168,6 +176,7 @@ async function main() {
       publishedLog.push({
         link: item.link,
         title: article.headline,
+        rotationBucket: selectedBucket,
         postUrl: post.url,
         publishedAt: new Date().toISOString()
       });
