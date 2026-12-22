@@ -365,7 +365,7 @@ async function rejectTextHeavyImage(buf, host) {
       timeout: 15000,
       maxBuffer: 1024 * 1024
     });
-    const statusLine = String(result.stdout || '').split(/\\r?\\n/).find((line) => line.startsWith('TEXT_HEAVY_CHECK:')) || '';
+    const statusLine = String(result.stdout || '').split(String.fromCharCode(10)).find((line) => line.startsWith('TEXT_HEAVY_CHECK:')) || '';
     if (statusLine) console.info(`[Thumbnail][OCR] host=${host} ${statusLine}`);
     if (result.error || result.status === 1 || result.status === null) {
       console.warn(`[Thumbnail][OCR] candidate rejected host=${host} reason=text-check-unavailable.`);
