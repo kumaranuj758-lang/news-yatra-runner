@@ -115,8 +115,7 @@ async function main(){
  const linked=internalLinks(log);if(linked)article.sections.push({heading:'News Yatra पर यह भी पढ़ें',body:linked});
  const summary=clean(article.shortSummary||article.lead||title);
  let image;
- if(['gaming','gadgets','auto'].includes(kind))image=await fetchGadgetImage({title,kind:kind[0].toUpperCase()+kind.slice(1),articleUrl:item.link,item,feeds:def.feeds});
- else {const mood=genre?kahaniMood(genre):'realistic editorial public-interest news';image=await generateAiImage({title,location:location?location.city+', '+location.area:'India',mood});console.log('IMAGE_SOURCE='+image.source+(image.url?' | IMAGE_URL='+image.url:'' )+' | IMAGE_DIMENSIONS=1280x720');}
+ if(['gaming','gadgets','auto'].includes(kind)){try{image=await fetchGadgetImage({title,kind:kind[0].toUpperCase()+kind.slice(1),articleUrl:item.link,item,feeds:def.feeds});}catch(e){console.warn('[Editorial image] source lookup fallback reason='+generationFailureReason(e)+' | category='+def.label);const mood=kind==='gadgets'?'realistic Indian consumer technology product photography, no text':kind==='auto'?'realistic Indian automotive editorial photography, no text':'realistic Indian gaming setup editorial photography, no text';image=await generateAiImage({title,location:'India',mood});}}\n else {const mood=genre?kahaniMood(genre):'realistic editorial public-interest news';image=await generateAiImage({title,location:location?location.city+', '+location.area:'India',mood});console.log('IMAGE_SOURCE='+image.source+(image.url?' | IMAGE_URL='+image.url:'' )+' | IMAGE_DIMENSIONS=1280x720');}\n console.log('IMAGE_SOURCE='+image.source+(image.url?' | IMAGE_URL='+image.url:'' )+' | IMAGE_DIMENSIONS='+(image.width||1280)+'x'+(image.height||720));
  const cleanUrl=await cleanAndHost(image.buffer,title);
  const badgeLabel=kind==='kahani'?'KAHANI · '+kahaniHindiGenre(genre):def.badge;
  const prepared=await prepareFacebookFeedBanner(article,cleanUrl,badgeLabel);
