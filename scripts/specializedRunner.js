@@ -35,17 +35,21 @@ function internalLinks(rows){return rows.slice(-2).reverse().map(x=>x.url&&x.tit
 async function generateArticle(item, location, genre, title) {
  const prompt=kind==='kahani'
  ? 'Write an original fictional Hindi story 1500-2200 words. Setting: '+location.state+', '+location.city+', '+location.area+'. Genre: '+genre+'. 4-5 short Hindi section headings, natural dialogues, compact paragraphs, strong climax/twist. No real people or businesses accused of wrongdoing. Return JSON with headline, lead, sections array of heading/body, keyTakeaways array, faqs array of q/a, ending.'
- : 'Write a useful accurate Hindi editorial article based only on feed facts. Do not invent dates, fees, eligibility, prices, specs or claims. Where official details are absent explicitly say verify official source. '+(kind==='jobs'?'Include a compact HTML-table data object with rows for post/exam name, important dates, fee, age, eligibility, official link; use “आधिकारिक नोटिस देखें” for unknown facts. ':'')+(kind==='gadgets'?'Include a spec-comparison table object; unknown values must say “आधिकारिक स्रोत से जांचें”. ':'')+(kind==='auto'?'Include a vehicle-comparison table object with ex-showroom price, engine/battery, mileage/range, features, pros/cons; unknown values must say “आधिकारिक स्रोत से जांचें”. ':'')+(kind==='gaming'?'Include PC/mobile requirement or release-date table only when supported by source facts. ':'')+(kind==='utility'?'Use step-by-step numbered guidance and a short FAQ. ':'')+'Return JSON with headline, lead, shortSummary, sections array of heading/body (4 or more useful sections), optional table array of {heading,columns,rows}, keyTakeaways (3), faqs (3 q/a), ending. Topic: '+title+'; source facts: '+clean(item.content||item.contentSnippet||title).slice(0,6500);
- const key=process.env.GEMINI_API_KEY; if(!key) throw new Error('GEMINI_API_KEY missing for article generation');
- const model=process.env.GEMINI_TEXT_MODEL||'gemini-3.5-flash-lite';
- for(let attempt=0;attempt<2;attempt++){
+ : 'Write a useful accurate Hindi editorial article based only on feed facts. Do not invent dates, fees, eligibility, prices, specs or claims. Where official details are absent explicitly say verify official source. '+(kind==='jobs'?'Include a compact table object with rows for post/exam name, important dates, fee, age, eligibility, official link; unknown facts say “आधिकारिक नोटिस देखें”. ':'')+(kind==='gadgets'?'Include a spec-comparison table object; unknown values say “आधिकारिक स्रोत से जांचें”. ':'')+(kind==='auto'?'Include a vehicle-comparison table object with price, engine/battery, mileage/range, features, pros/cons; unknown values say “आधिकारिक स्रोत से जांचें”. ':'')+(kind==='gaming'?'Include PC/mobile requirement or release-date table only when supported by source facts. ':'')+(kind==='utility'?'Use step-by-step numbered guidance and a short FAQ. ':'')+'Return JSON with headline, lead, shortSummary, sections array of heading/body (4 or more useful sections), optional table array of {heading,columns,rows}, keyTakeaways (3), faqs (3 q/a), ending. Topic: '+title+'; source facts: '+clean(item.content||item.contentSnippet||title).slice(0,6500);
+ const keys=[...(process.env.GEMINI_API_KEYS||'').split(/[\s,;]+/),process.env.GEMINI_API_KEY||''].filter(Boolean);
+ const models=[process.env.GEMINI_TEXT_MODEL,CONFIG.GEMINI_MODEL,...(CONFIG.GEMINI_FALLBACK_MODELS||[])].filter((x,i,a)=>x&&a.indexOf(x)===i);
+ if(!keys.length)throw new Error('No Gemini text API key is configured');
+ let lastError='all configured models unavailable';
+ for(const model of models){for(const key of keys){for(let attempt=0;attempt<3;attempt++){try{
   const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent?key='+encodeURIComponent(key),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{temperature:.55,maxOutputTokens:8192,responseMimeType:'application/json'}}),signal:AbortSignal.timeout(90000)});
-  if(!r.ok)throw new Error('Text generation HTTP '+r.status);
+  if(!r.ok){lastError='HTTP '+r.status+' from '+model;if([429,500,502,503,504].includes(r.status)&&attempt<2){await new Promise(resolve=>setTimeout(resolve,1500*(attempt+1)));continue;}break;}
   const j=await r.json();const raw=j.candidates?.[0]?.content?.parts?.map(x=>x.text||'').join('')||'';let a;
-  try{a=JSON.parse(raw.replace(/^\`\`\`json\s*/,'').replace(/\`\`\`$/,''))}catch{throw new Error('Text generation returned invalid structured article')}
+  try{a=JSON.parse(raw)}catch{lastError='invalid structured response from '+model;break;}
   const words=JSON.stringify(a).split(/\s+/).length;
-  if(kind!=='kahani'||words>=1100||attempt===1)return a;
- }
+  if(kind!=='kahani'||words>=1100||attempt===2)return a;
+  lastError='short Kahani response from '+model;
+ }catch(e){lastError=e.name==='TimeoutError'?'request timed out for '+model:e.message;if(attempt<2)await new Promise(resolve=>setTimeout(resolve,1500*(attempt+1)));}}}}
+ throw new Error('Gemini text generation exhausted retries and model fallbacks: '+lastError);
 }
 async function cleanAndHost(buffer,title){
  const dir=await fsp.mkdtemp(path.join(os.tmpdir(),'ny-editorial-'));const input=path.join(dir,'source.jpg'),out=path.join(dir,'source-clean.jpg');
