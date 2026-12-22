@@ -14,8 +14,12 @@ export async function findWikimediaImage(query){
   if(!r.ok){reason='HTTP '+r.status;continue;}const j=await r.json();
   for(const page of Object.values(j.query?.pages||{})){
    const info=page.imageinfo?.[0],url=info?.thumburl||info?.url;
-   const metadata=imageDescription(page,info);\n   const mediaType=String(info?.mime||'').toLowerCase();\n   if(/application\\/(?:pdf|postscript)/i.test(mediaType)||/\\.(?:pdf|djvu|ps)(?:[?#]|$)/i.test(String(info?.url||'')))continue;
-   if(!url||blocked.test(url)||rejectEditorial.test(metadata))continue;
+   const metadata=imageDescription(page,info);
+   const mediaType=String(info?.mime||'').toLowerCase();
+   const candidateText=[metadata,info?.url,info?.thumburl].filter(Boolean).join(' ').toLowerCase();
+   const cleanUrl=String(info?.url||'').split(/[?#]/,1)[0].toLowerCase();
+   if(mediaType.includes('pdf')||['.pdf','.djvu','.ps'].some(ext=>cleanUrl.endsWith(ext)))continue;
+   if(!url||blocked.test(url)||rejectEditorial.test(candidateText))continue;
    if((info.width||0)<600||(info.height||0)<330||info.width/info.height<.4||info.width/info.height>2.6)continue;
    return {url,width:info.width,height:info.height,source:'Wikimedia Commons',description:metadata.slice(0,240)};
   }
