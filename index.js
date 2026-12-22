@@ -10,17 +10,32 @@ import { verifyAndSelfHealLivePost } from './liveVerifier.js';
 import { publishToFacebook } from './facebookPublisher.js';
 import { updateMarketJson } from './marketUpdater.js';
 
-function loadPublishedLog() {
-  if (!fs.existsSync(CONFIG.PUBLISHED_LOG_PATH)) return [];
+function readLogFile(filePath) {
+  if (!fs.existsSync(filePath)) return [];
   try {
-    return JSON.parse(fs.readFileSync(CONFIG.PUBLISHED_LOG_PATH, 'utf8'));
+    const value = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return Array.isArray(value) ? value : [];
   } catch {
+    console.warn(`[History] Could not read ${filePath}; treating it as empty.`);
     return [];
   }
 }
 
-function savePublishedLog(log) {
-  fs.writeFileSync(CONFIG.PUBLISHED_LOG_PATH, JSON.stringify(log.slice(-500), null, 2));
+function loadPublishedLog() {
+  return [
+    ...readLogFile(CONFIG.PUBLISHED_LOG_PATH),
+    ...readLogFile('published_posts.json'),
+    ...readLogFile('published_reels.json')
+  ].sort((a, b) => Date.parse(a.publishedAt || 0) - Date.parse(b.publishedAt || 0));
+}
+
+function loadModeLog(mode) {
+  return readLogFile(mode === 'post' ? 'published_posts.json' : 'published_reels.json');
+}
+
+function saveModeLog(mode, log) {
+  const filePath = mode === 'post' ? 'published_posts.json' : 'published_reels.json';
+  fs.writeFileSync(filePath, JSON.stringify(log.slice(-500), null, 2));
 }
 
 async function main() {
@@ -35,16 +50,10 @@ async function main() {
 
   await updateMarketJson();
 
+  const publishMode = process.env.PUBLISH_MODE === 'post' ? 'post' : 'reel';
+  console.log(`PUBLISH_MODE=${publishMode}`);
   const publishedLog = loadPublishedLog();
-  const isManualRun = process.env.FORCE_RUN === 'true';
-  if (!isManualRun && publishedLog.length > 0) {
-    const lastPublishedAt = new Date(publishedLog[publishedLog.length - 1].publishedAt).getTime();
-    const diffMinutes = (Date.now() - lastPublishedAt) / 60000;
-    if (diffMinutes < 30) {
-      console.log(`[Cooldown] Last post was ${Math.round(diffMinutes)} min ago (< 30 min). Skipping scheduled run.`);
-      return;
-    }
-  }
+  const modeLog = loadModeLog(publishMode);
   const publishedLinks = new Set(publishedLog.map((x) => x.link));
 
   const lastRotationBucket = publishedLog[publishedLog.length - 1]?.rotationBucket;
@@ -176,9 +185,13 @@ async function main() {
       await verifyAndSelfHealLivePost(blogger, post, imageUrl);
 
       try {
-        const fbRes = await publishToFacebook(article, imageUrl, post.url);
+        const fbRes = publishMode === 'post'
+          ? await publishToFacebookFeed(article, imageUrl, post.url)
+          : await publishToFacebook(article, imageUrl, post.url);
         if (fbRes?.type === 'reel') {
-          console.log(`[Facebook] Reel published: video_id=${fbRes.videoId} video_state=PUBLISHED success=true`);
+          console.log(`[Facebook Reel] published: video_id=${fbRes.videoId} video_state=PUBLISHED success=true`);
+        } else if (fbRes?.type === 'feed-post') {
+          console.log(`[Facebook Feed] Banner published: post_id=${fbRes.id} image=1080x1350 post-banner.jpg`);
         } else if (fbRes?.type === 'photo') {
           console.warn(`[Facebook] Reel generation failed; published photo fallback post ID: ${fbRes.id}`);
         }
@@ -186,14 +199,15 @@ async function main() {
         console.error(`[Facebook] Publishing failed:`, fbErr.message);
         facebookFailure = fbErr;
       }
-      publishedLog.push({
+      modeLog.push({
         link: item.link,
         title: article.headline,
         rotationBucket: selectedBucket,
         postUrl: post.url,
+        publishMode,
         publishedAt: new Date().toISOString()
       });
-      savePublishedLog(publishedLog);
+      saveModeLog(publishMode, modeLog);
       publishedCount += 1;
     } catch (err) {
       console.error(`[Error] Failed processing "${item.title}":`, err.message);
