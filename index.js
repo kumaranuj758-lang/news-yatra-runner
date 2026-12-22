@@ -1,6 +1,6 @@
 import fs from 'fs';
 import { CONFIG } from './config.js';
-import { gatherFactsFromGoogleNews, fetchStoriesByRotationBucket, prioritizeNewsStories, ROTATION_BUCKETS } from './fetcher.js';
+import { articleAgeMinutes, gatherFactsFromGoogleNews, fetchStoriesByRotationBucket, prioritizeNewsStories, ROTATION_BUCKETS, PREFERRED_MAX_AGE_HOURS, MAX_AGE_HOURS } from './fetcher.js';
 import { generateHindiArticle, enforceSingleCategory } from './geminiWriter.js';
 import { getBloggerClient, publishToBlogger, buildArticleHtml } from './bloggerPublisher.js';
 import { fetchRecentUsedImages, fetchFourTierImage, fetchEntityPhoto, generateSafeEditorialGraphic, uploadThumbnailToAssets } from './imageHandler.js';
@@ -58,25 +58,33 @@ async function main() {
   for (let offset = 0; offset < ROTATION_BUCKETS.length; offset += 1) {
     const bucket = ROTATION_BUCKETS[(startBucketIndex + offset) % ROTATION_BUCKETS.length];
     const bucketLinks = new Set();
-    const bucketFresh = prioritizeNewsStories((await fetchStoriesByRotationBucket(bucket)).filter((item) => {
+    const bucketItems = await fetchStoriesByRotationBucket(bucket);
+    const bucketFresh = bucketItems.filter((item) => {
       if (!item.link || publishedLinks.has(item.link) || bucketLinks.has(item.link)) return false;
       bucketLinks.add(item.link);
-      return true;
-    }));
+      const ageMinutes = articleAgeMinutes(item);
+      return ageMinutes !== null;
+    }).map((item) => ({ ...item, ageMinutes: articleAgeMinutes(item) }));
     if (bucketFresh.length) {
       selectedBucket = bucket;
-      freshCandidates = bucketFresh;
+      const preferredFresh = bucketFresh.filter((item) => item.ageMinutes <= PREFERRED_MAX_AGE_HOURS * 60);
+      freshCandidates = prioritizeNewsStories(preferredFresh.length ? preferredFresh : bucketFresh);
       break;
     }
-    console.log(`[Rotation] No fresh unseen RSS articles for bucket: ${bucket}`);
+    console.log(`[Rotation] No fresh unseen RSS articles within ${MAX_AGE_HOURS} hours for bucket: ${bucket}`);
   }
 
-  console.log(`SELECTED_CATEGORY=${selectedBucket}`);
-  console.log(`SELECTED_TITLE=${freshCandidates[0]?.title || 'NONE (no fresh unseen articles)'}`);
-  console.log(`[Fetch] Found ${freshCandidates.length} fresh trending stories in selected bucket.`);
-  if (freshCandidates.length) {
-    console.log(`[Priority] #1 score=${freshCandidates[0].priorityScore} title="${freshCandidates[0].title}" category=${freshCandidates[0].category || 'general'}`);
+  if (!freshCandidates.length) {
+    console.log('SELECTED_CATEGORY=NONE | SELECTED_AGE_MINUTES=NONE | SELECTED_TITLE=NONE');
+    console.log(`SKIPPED_STALE_FEED: no articles within ${MAX_AGE_HOURS} hours`);
+    console.log('[Done] Run completed without publishing stale content.');
+    return;
   }
+
+  const selected = freshCandidates[0];
+  console.log(`SELECTED_CATEGORY=${selectedBucket} | SELECTED_AGE_MINUTES=${selected.ageMinutes} | SELECTED_TITLE=${String(selected.title || '').replace(/\s+/g, ' ').trim()}`);
+  console.log(`[Fetch] Found ${freshCandidates.length} fresh trending stories in selected bucket (max age ${MAX_AGE_HOURS}h).`);
+  console.log(`[Priority] #1 score=${selected.priorityScore} title="${selected.title}" category=${selected.category || 'general'}`);
   let publishedCount = 0;
   let facebookFailure = null;
 
@@ -158,12 +166,17 @@ async function main() {
       if (assetUpload.uploaded) console.log(`[Thumbnail] Uploaded 1280x720 JPEG (${assetUpload.size} bytes) to ${assetUpload.path}`);
       else console.warn(`[Thumbnail] Assets upload skipped: ${assetUpload.reason}`);
 
+      const publishAgeMinutes = articleAgeMinutes(item);
+      if (publishAgeMinutes === null) {
+        console.warn(`[Skipped - Stale] Article exceeded ${MAX_AGE_HOURS} hours or has no valid publish timestamp: "${item.title}"`);
+        continue;
+      }
       const post = await publishToBlogger(blogger, article, imageUrl, entityPhotos);
       console.log(`[Published] ${post.url} | Single Category: ${gateResult.category} | Gate: ${gateResult.tier} (${gateResult.attempts} attempts)`);
       await verifyAndSelfHealLivePost(blogger, post, imageUrl);
 
       try {
-        const fbRes = await publishToFacebook(article, imageUrl);
+        const fbRes = await publishToFacebook(article, imageUrl, post.url);
         if (fbRes?.type === 'reel') {
           console.log(`[Facebook] Reel published: video_id=${fbRes.videoId} video_state=PUBLISHED success=true`);
         } else if (fbRes?.type === 'photo') {
