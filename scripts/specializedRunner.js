@@ -67,7 +67,7 @@ async function cleanAndHost(buffer,title){
  if(!response.ok)throw new Error('GitHub image hosting HTTP '+response.status);
  const data=await response.json();return 'https://raw.githubusercontent.com/kumaranuj758-lang/news-yatra-runner/main/'+p+'?v='+data.content.sha;
 }
-function enhanceBanner(input,label){const svg=Buffer.from('<svg width="420" height="72" xmlns="http://www.w3.org/2000/svg"><rect x="4" y="4" width="412" height="64" rx="12" fill="#e11d2e"/><text x="210" y="49" text-anchor="middle" font-family="sans-serif" font-weight="800" font-size="30" fill="#fff">'+esc(label)+'</text></svg>');return sharp(input).composite([{input:svg,left:52,top:48}]).jpeg({quality:92}).toBuffer()}
+async function enhanceBanner(rendered,label){const svg=Buffer.from('<svg width="420" height="72" xmlns="http://www.w3.org/2000/svg"><rect x="4" y="4" width="412" height="64" rx="12" fill="#e11d2e"/><text x="210" y="49" text-anchor="middle" font-family="sans-serif" font-weight="800" font-size="30" fill="#fff">'+esc(label)+'</text></svg>');const banner=await fsp.readFile(rendered.bannerPath);const output=await sharp(banner).composite([{input:svg,left:52,top:48}]).jpeg({quality:92}).toBuffer();await fsp.writeFile(rendered.bannerPath,output);return rendered}
 async function main(){
  const log=readJson('published_posts.json',[]); const used=new Set([...log,...readJson('published_reels.json',[]),...readJson('published_log.json',[])].map(x=>x.link).filter(Boolean));
  let location=null,genre=null,nextState=null,items=[];
