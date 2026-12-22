@@ -50,7 +50,7 @@ const LOCAL_FLAVOR={
 };
 export function kahaniSetting(location){return LOCAL_FLAVOR[location.city+'|'+location.area]||location.area+' की रिहायशी गलियाँ, स्थानीय बाजार, रोज का सफर और लोगों की साधारण बातचीत; जगह की पहचान के मुताबिक दृश्य रखें, बिना बनावटी स्थानीय रूढ़ियों के।';}
 export function kahaniHindiGenre(genre){return (GENRE_HI[genre]||['कहानी','एक नया मोड़'])[0];}
-export function kahaniHindiTitle(location,genre){const state=HINDI.states[location.state]||location.state;const city=HINDI.places[location.city]||location.city;const area=HINDI.places[location.area]||location.area;const phrases=GENRE_HI[genre]||['कहानी','एक नया मोड़'];return state+' के '+city+' ('+area+') की '+phrases[0]+' कहानी: '+phrases[1];}
+export function kahaniHindiTitle(location,genre){const state=HINDI.states[location.state]||location.state;const city=HINDI.places[location.city]||location.city;const area=HINDI.places[location.area]||location.area;const phrases=GENRE_HI[genre]||['कहानी','एक नया मोड़'];const place=city===state?area:city+' ('+area+')';return (state+' के '+place+' की '+phrases[0]+' कहानी: '+phrases[1]).replace(/(\p{L}[\p{L}\p{M}]*)(\s+\1)+/giu,'$1').replace(/\s+/g,' ').trim();}
 export function chooseKahani(locations,state={usedIds:[],lastGenre:null,lastState:null}){
  const all=[...locations,...EXTRA_LOCATIONS].filter((x,i,a)=>a.findIndex(y=>y.id===x.id)===i);
  let used=new Set(state.usedIds||[]);let available=all.filter(x=>!used.has(x.id));
