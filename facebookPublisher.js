@@ -40,20 +40,18 @@ async function emergencyBlurZones(imageBuffer) {
   const normalized = await sharp(imageBuffer, { failOn: 'none' }).rotate().jpeg({ quality: 94 }).toBuffer();
   const { width, height } = await sharp(normalized).metadata();
   if (!width || !height) throw new Error('Could not size source image for emergency blur.');
-  const zoneWidth = Math.max(24, Math.round(width * 0.12));
+  const zoneWidth = Math.max(24, Math.round(width * 0.14));
   const zoneHeight = Math.max(20, Math.round(height * 0.10));
-  const tickerHeight = Math.max(32, Math.round(height * 0.16));
   const maskSvg = Buffer.from(
-    `<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg"><g fill="white">
-      <rect x="0" y="0" width="${zoneWidth}" height="${zoneHeight}"/>
-      <rect x="${width - zoneWidth}" y="0" width="${zoneWidth}" height="${zoneHeight}"/>
-      <rect x="0" y="${height - zoneHeight}" width="${zoneWidth}" height="${zoneHeight}"/>
-      <rect x="${width - zoneWidth}" y="${height - zoneHeight}" width="${zoneWidth}" height="${zoneHeight}"/>
-      <rect x="0" y="${height - tickerHeight}" width="${width}" height="${tickerHeight}"/>
-    </g></svg>`
+    '<svg width="' + width + '" height="' + height + '" xmlns="http://www.w3.org/2000/svg"><g fill="white">' +
+      '<rect x="0" y="0" width="' + zoneWidth + '" height="' + zoneHeight + '"/>' +
+      '<rect x="' + (width - zoneWidth) + '" y="0" width="' + zoneWidth + '" height="' + zoneHeight + '"/>' +
+      '<rect x="0" y="' + (height - zoneHeight) + '" width="' + zoneWidth + '" height="' + zoneHeight + '"/>' +
+      '<rect x="' + (width - zoneWidth) + '" y="' + (height - zoneHeight) + '" width="' + zoneWidth + '" height="' + zoneHeight + '"/>' +
+    '</g></svg>'
   );
-  const blurred = await sharp(normalized).blur(22).png().toBuffer();
-  const mask = await sharp(maskSvg).blur(10).png().toBuffer();
+  const blurred = await sharp(normalized).blur(8).png().toBuffer();
+  const mask = await sharp(maskSvg).blur(12).png().toBuffer();
   const overlay = await sharp(blurred).composite([{ input: mask, blend: 'dest-in' }]).png().toBuffer();
   return sharp(normalized).composite([{ input: overlay }]).jpeg({ quality: 94 }).toBuffer();
 }
@@ -72,14 +70,14 @@ async function cleanExternalImage(imageBuffer) {
     const details = await stat(outputPath);
     if (!details.size) throw new Error('Cleaner produced an empty image.');
     console.log('[Media cleaner] Using cleaned source image before Reel framing and headline overlay.');
-    console.log(`MEDIA_CLEANED: source=image, pass=ocr-boxes+corner-zones+bottom-ticker, output_path=${outputPath}`);
+    console.log(`MEDIA_CLEANED: source=image, pass=ocr-boxes+corner-badges, output_path=${outputPath}`);
     return await readFile(outputPath);
   } catch (error) {
-    console.warn(`[Media cleaner] WARNING: Python cleaner failed; applying guaranteed sharp corner and ticker blur. Reason: ${error.message}`);
+    console.warn(`[Media cleaner] WARNING: Python cleaner failed; applying localized corner-badge blur. Reason: ${error.message}`);
     const fallbackBuffer = await emergencyBlurZones(await readFile(inputPath));
     await writeFile(outputPath, fallbackBuffer);
     console.log(`BLUR_APPLIED: detected_boxes=0, fallback_zones=ON, output_path=${outputPath}`);
-    console.log(`MEDIA_CLEANED: source=image, pass=emergency-corner-zones+bottom-ticker, output_path=${outputPath}`);
+    console.log(`MEDIA_CLEANED: source=image, pass=emergency-corner-badges, output_path=${outputPath}`);
     return fallbackBuffer;
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -113,20 +111,6 @@ async function createReelVideo(imageBuffer, headline) {
     await rm(directory, { recursive: true, force: true });
     throw error;
   }
-}
-
-async function publishPhotoFallback(pageId, accessToken, imageBuffer, caption) {
-  const form = new FormData();
-  form.append('source', new Blob([imageBuffer], { type: 'image/jpeg' }), 'news.jpg');
-  form.append('caption', caption);
-  form.append('access_token', accessToken);
-  const response = await fetch(`https://graph.facebook.com/${GRAPH_API_VERSION}/${pageId}/photos`, {
-    method: 'POST',
-    body: form
-  });
-  const result = await readApiJson(response, 'photo fallback', accessToken);
-  if (!result.id && !result.post_id) throw new Error('[Facebook] Photo fallback returned no post ID.');
-  return { type: 'photo', id: result.post_id || result.id };
 }
 
 async function publishReel(pageId, accessToken, videoPath, article, caption) {
@@ -190,6 +174,11 @@ export async function publishToFacebookFeed(article, imageUrl, bloggerUrl, bucke
   });
   if (!response.ok) throw new Error(`[Facebook Feed] Image download failed HTTP ${response.status}.`);
   const rawImage = Buffer.from(await response.arrayBuffer());
+  const sourceMeta = await sharp(rawImage, { failOn: 'none' }).metadata();
+  if (!sourceMeta.width || !sourceMeta.height || sourceMeta.width < 600 || sourceMeta.height < 600) {
+    throw new Error(`[Facebook Feed] Article image rejected: dimensions ${sourceMeta.width || 0}x${sourceMeta.height || 0} are below 600px.`);
+  }
+  console.log(`SOURCE_IMAGE_URL=${response.url || imageUrl} | WIDTH=${sourceMeta.width} | HEIGHT=${sourceMeta.height}`);
   const cleanedImageBuffer = await cleanExternalImage(rawImage);
   const rendered = await renderFeedBannerJpeg(cleanedImageBuffer, article, bucket);
   const categoryTag = String(article.primaryCategory || 'IndiaNews').replace(/[^A-Za-z0-9\u0900-\u097F_]+/g, '') || 'IndiaNews';
@@ -206,6 +195,8 @@ export async function publishToFacebookFeed(article, imageUrl, bloggerUrl, bucke
     form.append('source', new Blob([bannerBuffer], { type: 'image/jpeg' }), 'post-banner.jpg');
     form.append('caption', caption);
     form.append('access_token', accessToken);
+    form.append('published', 'true');
+    console.log('[Facebook Feed] endpoint=/{page-id}/photos published=true; no video endpoint is used in post mode.');
     const postResponse = await fetch(`https://graph.facebook.com/${GRAPH_API_VERSION}/${pageId}/photos`, { method: 'POST', body: form });
     const result = await readApiJson(postResponse, 'feed banner publish', accessToken);
     if (!result.id && !result.post_id) throw new Error('[Facebook Feed] Banner upload returned no post ID.');
@@ -242,13 +233,7 @@ export async function publishToFacebook(article, imageUrl, bloggerUrl) {
   const cleanedImageBuffer = await cleanExternalImage(imageBuffer);
   const caption = captionFor(article, bloggerUrl);
 
-  let video;
-  try {
-    video = await createReelVideo(cleanedImageBuffer, article.headline);
-  } catch (error) {
-    console.warn(`[Facebook Reel] Video generation failed; using photo fallback. Reason: ${error.message}`);
-    return publishPhotoFallback(pageId, accessToken, cleanedImageBuffer, caption);
-  }
+  const video = await createReelVideo(cleanedImageBuffer, article.headline);
 
   try {
     return await publishReel(pageId, accessToken, video.videoPath, article, caption);
