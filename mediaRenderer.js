@@ -8,7 +8,7 @@ async function chromiumInstance() {
 }
 
 function cleanWords(value, maxWords = 12) {
-  const words = String(value || '').replace(/\\s+/g, ' ').trim().split(' ').filter(Boolean);
+  const words = String(value || '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
   const kept = words.slice(0, maxWords);
   return kept.join(' ') + (words.length > kept.length ? '…' : '');
 }
@@ -43,7 +43,7 @@ export async function renderFeedBannerJpeg(cleanedImageBuffer, article, bucket) 
       const ctx = canvas.getContext('2d');
       const head = document.getElementById('headline');
       const fontFamily = '"Noto Sans Devanagari", sans-serif';
-      const words = String(title || '').replace(/\\s+/g, ' ').trim().split(' ').filter(Boolean);
+      const words = String(title || '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
       let chosen = null;
       for (const size of [76, 74, 72, 70, 68, 66, 64, 60]) {
         ctx.font = '800 ' + size + 'px ' + fontFamily;
@@ -90,7 +90,7 @@ export async function renderFeedBannerJpeg(cleanedImageBuffer, article, bucket) 
       const bulletRoot = document.getElementById('bullets');
       ctx.font = '600 33px ' + fontFamily;
       for (const value of points.slice(0, 3)) {
-        let pointWords = String(value || '').replace(/\\s+/g, ' ').trim().split(' ').filter(Boolean).slice(0, 12);
+        let pointWords = String(value || '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean).slice(0, 12);
         while (pointWords.length > 1 && ctx.measureText(pointWords.join(' ')).width > 910) pointWords.pop();
         const row = document.createElement('div');
         row.className = 'bullet';
@@ -98,7 +98,7 @@ export async function renderFeedBannerJpeg(cleanedImageBuffer, article, bucket) 
         dot.className = 'dot';
         dot.textContent = '•';
         const text = document.createElement('span');
-        text.textContent = pointWords.join(' ') + (String(value || '').trim().split(/\\s+/).length > pointWords.length ? '…' : '');
+        text.textContent = pointWords.join(' ') + (String(value || '').trim().split(/\s+/).length > pointWords.length ? '…' : '');
         row.append(dot, text);
         bulletRoot.appendChild(row);
       }
@@ -129,7 +129,7 @@ export async function renderReelTextOverlay(headline) {
     await page.evaluate(() => document.fonts.ready);
     await page.evaluate((title) => {
       const caption = document.getElementById('caption');
-      const words = String(title || '').replace(/\\s+/g, ' ').trim().split(' ').filter(Boolean);
+      const words = String(title || '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
       const canvas = document.createElement('canvas');
       const ctx = canvas.getContext('2d');
       let size = 58;
