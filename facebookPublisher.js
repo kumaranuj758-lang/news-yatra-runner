@@ -256,8 +256,11 @@ export async function publishToFacebookFeed(article, imageUrl, bloggerUrl) {
       .composite([{ input: overlay }]).jpeg({ quality: 90, mozjpeg: true }).toFile(bannerPath);
     console.log(`[Facebook Feed] Banner generated: 1080x1350, ${bannerPath}`);
     const bannerBuffer = await readFile(bannerPath);
-    const caption = [article.headline, article.lead, bloggerUrl ? `पूरी खबर पढ़ें: ${bloggerUrl}` : '']
-      .filter(Boolean).join('\\n\\n').split(/\\s+/).slice(0, 70).join(' ');
+    const caption = [
+      article.headline,
+      article.lead ? String(article.lead).split(/\\s+/).slice(0, 35).join(' ') : '',
+      bloggerUrl ? `पूरी खबर पढ़ें: ${bloggerUrl}` : ''
+    ].filter(Boolean).join('\\n\\n');
     const form = new FormData();
     form.append('source', new Blob([bannerBuffer], { type: 'image/jpeg' }), 'post-banner.jpg');
     form.append('caption', caption);
