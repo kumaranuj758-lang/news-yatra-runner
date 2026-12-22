@@ -112,7 +112,7 @@ function publicArticleIsHindi(article = {}) {
 export async function generateHindiArticle(newsItem, factsText) {
   const verifiedSourceText = String(factsText || '').trim();
   if (verifiedSourceText.length < 30) {
-    console.log('SKIPPED_NO_VERIFIED_SOURCE | title=' + String(newsItem?.title || '').replace(/\\s+/g, ' ').trim());
+    console.log('SKIPPED_NO_VERIFIED_SOURCE | title=' + String(newsItem?.title || '').replace(/\s+/g, ' ').trim());
     return { skip: true, reason: 'No verified source article text.' };
   }
   const prompt = `आप दैनिक भास्कर और नवभारत टाइम्स के एक अनुभवी, सीनियर हिंदी पत्रकार हैं। नीचे दी गई खबर और तथ्यों के आधार पर 600 से 800 शब्दों का एक 100% ओरिजिनल, मानव-लिखित (human-style) और Google AdSense के नियमों के पूरी तरह अनुकूल हिंदी समाचार लेख लिखें।
