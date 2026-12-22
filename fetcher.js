@@ -1,6 +1,5 @@
 import Parser from 'rss-parser';
 import { CONFIG } from './config.js';
-import { extractImageSourceCandidates } from './imageUrlUtils.js';
 
 const parser = new Parser({
   customFields: {
@@ -17,29 +16,19 @@ const parser = new Parser({
 
 function extractRssImageCandidates(entry) {
   const candidates = [];
-  const addMedia = (field) => {
-    const values = Array.isArray(field) ? field : field ? [field] : [];
-    for (const value of values) {
-      const url = value?.$?.url || value?.url || value?.['@_url'];
-      if (url) candidates.push(url);
-    }
-  };
-  addMedia(entry.mediaContent);
-  addMedia(entry.mediaThumbnail);
+  const values = Array.isArray(entry.mediaContent) ? entry.mediaContent : entry.mediaContent ? [entry.mediaContent] : [];
+  for (const value of values) {
+    const url = value?.$?.url || value?.url || value?.['@_url'];
+    if (url) candidates.push(url);
+  }
   const enclosures = entry.rssEnclosure || entry.enclosure || [];
   for (const enclosure of (Array.isArray(enclosures) ? enclosures : [enclosures])) {
     const url = enclosure?.url || enclosure?.$?.url;
     const type = enclosure?.type || enclosure?.$?.type || '';
-    if (url && (/^image\//i.test(type) || /\.(?:jpe?g|png|webp)(?:[?#]|$)/i.test(url))) candidates.push(url);
-  }
-  const pageUrl = entry.link || CONFIG.GOOGLE_NEWS_RSS;
-  for (const html of [entry.description, entry.contentEncoded, entry.content, entry['content:encoded'], entry.summary, entry.contentSnippet]) {
-    if (!html) continue;
-    candidates.push(...extractImageSourceCandidates(String(html), pageUrl));
+    if (url && (/^image\\//i.test(type) || /\\.(?:jpe?g|png|webp)(?:[?#]|$)/i.test(url))) candidates.push(url);
   }
   return Array.from(new Set(candidates));
 }
-
 function extractRssImage(entry) {
   return extractRssImageCandidates(entry)[0] || null;
 }
