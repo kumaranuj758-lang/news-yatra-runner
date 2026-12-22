@@ -255,8 +255,14 @@ function decodeTrendXml(value = '') {
 }
 
 function trendTag(block, tag) {
-  const match = block.match(new RegExp('<' + tag + '(?:\\\\s[^>]*)?>([\\\\s\\\\S]*?)</' + tag + '>', 'i'));
-  return match ? decodeTrendXml(match[1]) : '';
+  const lower = block.toLowerCase();
+  const open = '<' + tag.toLowerCase();
+  const close = '</' + tag.toLowerCase() + '>';
+  const startAt = lower.indexOf(open);
+  if (startAt < 0) return '';
+  const contentAt = block.indexOf('>', startAt) + 1;
+  const endAt = lower.indexOf(close, contentAt);
+  return endAt < 0 ? '' : decodeTrendXml(block.slice(contentAt, endAt));
 }
 
 export async function fetchGoogleTrendsIndia(publishedTrendKeys = new Set()) {
@@ -272,23 +278,23 @@ export async function fetchGoogleTrendsIndia(publishedTrendKeys = new Set()) {
     }
     const xml = await response.text();
     const parsed = await parser.parseString(xml);
-    const blocks = [...xml.matchAll(/<item\\\\b[^>]*>([\\\\s\\\\S]*?)<\\\\/item>/gi)].map((match) => match[1]);
+    const blocks = [...xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)].map((match) => match[1]);
     const candidates = [];
     for (let index = 0; index < (parsed.items || []).length; index += 1) {
       const entry = parsed.items[index];
       const trendTopic = String(entry.title || '').trim();
-      const trendTopicKey = trendTopic.toLocaleLowerCase('en-IN').normalize('NFKC').replace(/[^\\\\p{L}\\\\p{N}]+/gu, '');
+      const trendTopicKey = trendTopic.toLocaleLowerCase('en-IN').normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, '');
       const ageMinutes = articleAgeMinutes({ pubDate: entry.pubDate || entry.isoDate });
       if (!trendTopic || !trendTopicKey || publishedTrendKeys.has(trendTopicKey) || ageMinutes === null) continue;
       const block = blocks[index] || '';
-      const newsBlocks = [...block.matchAll(/<ht:news_item\\\\b[^>]*>([\\\\s\\\\S]*?)<\\\\/ht:news_item>/gi)].map((match) => match[1]);
+      const newsBlocks = [...block.matchAll(/<ht:news_item\b[^>]*>([\s\S]*?)<\/ht:news_item>/gi)].map((match) => match[1]);
       const news = newsBlocks.map((newsBlock) => ({
         title: trendTag(newsBlock, 'ht:news_item_title'),
         url: trendTag(newsBlock, 'ht:news_item_url'),
         source: trendTag(newsBlock, 'ht:news_item_source')
-      })).find((item) => /^https?:\\\\/\\\\//i.test(item.url) && !/news\\\\.google\\\\.com|trends\\\\.google\\\\.com/i.test(item.url));
+      })).find((item) => /^https?:\/\//i.test(item.url) && !/news\.google\.com|trends\.google\.com/i.test(item.url));
       if (!news) continue;
-      const traffic = Number(String(trendTag(block, 'ht:approx_traffic') || '').replace(/[^\\\\d]/g, '')) || 0;
+      const traffic = Number(String(trendTag(block, 'ht:approx_traffic') || '').replace(/[^\d]/g, '')) || 0;
       candidates.push({
         source: news.source || 'Google Trends India',
         type: 'rss',
@@ -308,7 +314,7 @@ export async function fetchGoogleTrendsIndia(publishedTrendKeys = new Set()) {
       });
     }
     const ranked = candidates.sort((a, b) => (b.velocity || 0) - (a.velocity || 0) || a.ageMinutes - b.ageMinutes);
-    console.info('[Google Trends India] fresh_topics=' + ranked.length + ' unpublished_topics=' + ranked.length + '.');
+    console.info('[Google Trends India] fresh_topics=' + ranked.length + '.');
     return ranked;
   } catch (err) {
     console.warn('[Google Trends India] unavailable; reason=' + (err?.name || 'Error') + '.');
