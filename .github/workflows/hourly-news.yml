@@ -75,6 +75,7 @@ jobs:
               git pull --rebase --autostash origin main || { git rebase --abort || true; }
               git add published_reels.json
               if git diff --staged --quiet; then exit 0; fi
+              git commit -m "Update published_reels.json [skip ci]"
               if git push origin HEAD:main; then exit 0; fi
               sleep 2
             done
