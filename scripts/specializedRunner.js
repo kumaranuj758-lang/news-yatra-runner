@@ -91,8 +91,8 @@ async function main(){
  let image;
  if(['gaming','gadgets','auto'].includes(kind))image=await fetchGadgetImage({title,kind:kind[0].toUpperCase()+kind.slice(1),articleUrl:item.link,item,feeds:def.feeds});
  else {const mood=genre?kahaniMood(genre):'realistic editorial public-interest news';image=await generateAiImage({title,location:location?location.city+', '+location.area:'India',mood});console.log('IMAGE_SOURCE='+image.source+(image.url?' | IMAGE_URL='+image.url:'' )+' | IMAGE_DIMENSIONS=1280x720');}
- const imageData='data:image/jpeg;base64,'+image.buffer.toString('base64');
- const prepared=await prepareFacebookFeedBanner(article,imageData,kind==='kahani'?'Entertainment & High-TRP':kind==='jobs'?'National / Breaking & Utility':'Sports / Tech / Auto / Business');
+ const cleanUrl=await cleanAndHost(image.buffer,title);
+ const prepared=await prepareFacebookFeedBanner(article,cleanUrl,kind==='kahani'?'Entertainment & High-TRP':kind==='jobs'?'National / Breaking & Utility':'Sports / Tech / Auto / Business');
  try{
    prepared.rendered=await enhanceBanner(prepared.rendered,def.badge);
    const blogger=await getBloggerClient();
