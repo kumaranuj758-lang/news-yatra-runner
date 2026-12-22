@@ -115,6 +115,7 @@ async function fetchGoogleNewsTrending(cutoffTime) {
           velocity: 100, // baseline priority for fresh Google News items
           snippet: entry.contentSnippet || entry.content || '',
           sourceImageUrl: extractRssImage(entry),
+          sourceImageUrls: extractRssImageCandidates(entry),
           sourceImageUrls: extractRssImageCandidates(entry)
         });
       }
@@ -228,7 +229,8 @@ export async function fetchTrendingByCategory(category) {
     views: 0,
     velocity: 100,
     snippet: entry.contentSnippet || entry.content || '',
-    sourceImageUrl: extractRssImage(entry)
+    sourceImageUrl: extractRssImage(entry),
+          sourceImageUrls: extractRssImageCandidates(entry)
   }));
   return prioritizeNewsStories(items);
 }
@@ -308,7 +310,8 @@ export async function fetchStoriesByRotationBucket(bucket) {
     views: 0,
     velocity: 100,
     snippet: entry.contentSnippet || entry.content || '',
-    sourceImageUrl: extractRssImage(entry)
+    sourceImageUrl: extractRssImage(entry),
+          sourceImageUrls: extractRssImageCandidates(entry)
   }));
   return prioritizeNewsStories(items);
 }
