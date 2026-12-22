@@ -38,6 +38,15 @@ function saveModeLog(mode, log) {
   fs.writeFileSync(filePath, JSON.stringify(log.slice(-500), null, 2));
 }
 
+function belongsToPublishMode(link, mode) {
+  let hash = 2166136261;
+  for (const char of String(link || '')) {
+    hash ^= char.codePointAt(0);
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+  return hash % 2 === (mode === 'post' ? 0 : 1);
+}
+
 async function main() {
   const authOnly = process.argv.includes('--auth-only');
   console.log(`[${new Date().toLocaleString()}] Starting Hindi Viral News Portal...`);
@@ -72,7 +81,7 @@ async function main() {
       if (!item.link || publishedLinks.has(item.link) || bucketLinks.has(item.link)) return false;
       bucketLinks.add(item.link);
       const ageMinutes = articleAgeMinutes(item);
-      return ageMinutes !== null;
+      return ageMinutes !== null && belongsToPublishMode(item.link, publishMode);
     }).map((item) => ({ ...item, ageMinutes: articleAgeMinutes(item) }));
     if (bucketFresh.length) {
       selectedBucket = bucket;
