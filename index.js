@@ -195,7 +195,7 @@ async function main() {
 
       try {
         const fbRes = publishMode === 'post'
-          ? await publishToFacebookFeed(article, imageUrl, post.url)
+          ? await publishToFacebookFeed(article, imageUrl, post.url, selectedBucket)
           : await publishToFacebook(article, imageUrl, post.url);
         if (fbRes?.type === 'reel') {
           console.log(`[Facebook Reel] published: video_id=${fbRes.videoId} video_state=PUBLISHED success=true`);
