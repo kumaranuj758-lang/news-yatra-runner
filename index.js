@@ -74,6 +74,7 @@ async function main() {
   const freshCandidates = [];
 
   const trendsOnly = process.env.TREND_MODE === 'only';
+  let trendFallbackUsed = trendsOnly;
   const normalizedTopic = (value = '') => String(value).toLocaleLowerCase('en-IN').normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, '');
   const publishedTrendKeys = new Set(publishedLog.flatMap((row) => [row.trendTopicKey, normalizedTopic(row.title)]).filter(Boolean));
 
@@ -103,6 +104,7 @@ async function main() {
     const trendCandidates = (await fetchGoogleTrendsIndia(publishedTrendKeys))
       .filter((item) => item.link && !publishedLinks.has(item.link) && (trendsOnly || belongsToPublishMode(item.link, publishMode)));
     if (trendCandidates.length) {
+      trendFallbackUsed = true;
       freshCandidates.push(...trendCandidates);
       selectedBucket = 'Viral & Trending India';
       console.log('[GOOGLE_TRENDS_SELECTED] source=Google Trends India | topic=' + trendCandidates[0].trendTopic);
@@ -125,15 +127,22 @@ async function main() {
   let publishedCount = 0;
   let facebookFailure = null;
 
-  for (const item of freshCandidates) {
+  const candidateQueue = trendFallbackUsed ? freshCandidates.slice(0, 4) : freshCandidates;
+  for (const item of candidateQueue) {
     if (publishedCount >= CONFIG.MAX_POSTS_PER_RUN) break;
     let preparedFeedBanner = null;
     const itemBucket = item.rotationBucket || selectedBucket;
     try {
       console.log(`SELECTED_CATEGORY=${itemBucket} | SELECTED_AGE_MINUTES=${item.ageMinutes} | SELECTED_TITLE=${String(item.title || '').replace(/\s+/g, ' ').trim()}`);
       console.log(`\n[Process] "${item.title}" (${item.source}, priority=${item.priorityScore}, velocity: ${Math.round(item.velocity)}/min)`);
-      const facts = await gatherFactsFromGoogleNews(item.title);
-      const article = await generateHindiArticle(item, facts);
+      const facts = await gatherFactsFromGoogleNews(item.trendTopic || item.title);
+      const rssSourceText = item.trendTopic ? '' : String(item.contentSnippet || item.content || item.description || item.snippet || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+      const verifiedFacts = facts.trim() || (rssSourceText.length >= 30 ? 'Verified publisher RSS source text:\n' + rssSourceText.slice(0, 5000) : '');
+      if (!verifiedFacts) {
+        console.log('SKIPPED_NO_VERIFIED_SOURCE | title=' + String(item.title || '').replace(/\s+/g, ' ').trim());
+        continue;
+      }
+      const article = await generateHindiArticle(item, verifiedFacts);
       if (article.skip) {
         console.log(`[Skipped - AdSense Policy] "${item.title}" (${article.reason})`);
         continue;
