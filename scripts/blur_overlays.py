@@ -78,6 +78,47 @@ def clean_frame(frame, ocr=True):
     return cleaned, len(detected)
 
 
+def inspect_image(source):
+    frame = cv2.imread(source, cv2.IMREAD_COLOR)
+    if frame is None:
+        raise RuntimeError("OpenCV could not decode the candidate image")
+    height, width = frame.shape[:2]
+    sample = frame
+    scale = min(1.0, 1400.0 / max(width, height))
+    if scale < 1:
+        sample = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    data = pytesseract.image_to_data(
+        cv2.cvtColor(sample, cv2.COLOR_BGR2GRAY),
+        lang="eng+hin",
+        config="--psm 11",
+        output_type=Output.DICT,
+        timeout=8,
+    )
+    mask = np.zeros(sample.shape[:2], dtype=np.uint8)
+    box_count = 0
+    char_count = 0
+    for index, raw_text in enumerate(data.get("text", [])):
+        text = str(raw_text).strip()
+        try:
+            confidence = float(data["conf"][index])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if confidence < 40 or len(text) < 2:
+            continue
+        x = max(0, int(data["left"][index]))
+        y = max(0, int(data["top"][index]))
+        w = max(1, int(data["width"][index]))
+        h = max(1, int(data["height"][index]))
+        cv2.rectangle(mask, (x, y), (min(mask.shape[1], x + w), min(mask.shape[0], y + h)), 255, -1)
+        box_count += 1
+        char_count += len(text)
+    coverage = float(np.count_nonzero(mask)) / float(mask.shape[0] * mask.shape[1])
+    text_heavy = coverage >= 0.18 or (coverage >= 0.12 and (box_count >= 4 or char_count >= 24))
+    decision = "reject" if text_heavy else "accept"
+    print(f"TEXT_HEAVY_CHECK: boxes={box_count}, coverage_pct={coverage * 100:.1f}, chars={char_count}, decision={decision}")
+    return 2 if text_heavy else 0
+
+
 def clean_image(source, destination):
     frame = cv2.imread(source, cv2.IMREAD_COLOR)
     if frame is None:
@@ -153,12 +194,12 @@ def clean_video(source, destination):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("kind", choices=("image", "video"))
+    parser.add_argument("kind", choices=("image", "video", "inspect"))
     parser.add_argument("--input", required=True)
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
     try:
-        return clean_image(args.input, args.output) if args.kind == "image" else clean_video(args.input, args.output)
+        return inspect_image(args.input) if args.kind == "inspect" else (clean_image(args.input, args.output) if args.kind == "image" else clean_video(args.input, args.output))
     except Exception as exc:
         print(f"[Media cleaner] ERROR: {exc}", file=sys.stderr)
         return 1
