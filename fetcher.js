@@ -217,3 +217,71 @@ export async function fetchTrendingByCategory(category) {
   }));
   return prioritizeNewsStories(items);
 }
+
+// Balanced publication rotation buckets. All candidates come from Google News
+// publisher RSS feeds; the YouTube creator-channel RSS source is intentionally
+// excluded from publication selection.
+export const ROTATION_BUCKETS = [
+  'Entertainment & High-TRP',
+  'Viral & Trending India',
+  'National / Breaking & Utility',
+  'Sports / Tech / Auto / Business'
+];
+
+const ROTATION_BUCKET_QUERIES = {
+  'Viral & Trending India': [
+    '"viral India" OR "trending India" OR "वायरल खबर" OR "वायरल वीडियो"',
+    '"India viral news" OR "सोशल मीडिया पर वायरल" OR "देश में ट्रेंड"'
+  ],
+  'National / Breaking & Utility': [
+    '"India breaking news" OR "national news India" OR "भारत की बड़ी खबर"',
+    'Parliament OR Supreme Court India OR policy change India OR public utility India OR "सरकारी नियम"'
+  ],
+  'Sports / Tech / Auto / Business': [
+    'India cricket OR "Team India" OR major sports India OR क्रिकेट',
+    'India technology OR smartphone OR gadgets OR electric vehicle OR auto India',
+    'India business OR economy OR startup OR market OR कारोबार'
+  ]
+};
+
+const ROTATION_BUCKET_CATEGORY = {
+  'Viral & Trending India': 'राज्य',
+  'National / Breaking & Utility': 'देश',
+  'Sports / Tech / Auto / Business': 'बिज़नेस'
+};
+
+export async function fetchStoriesByRotationBucket(bucket) {
+  if (bucket === 'Entertainment & High-TRP') {
+    return fetchTrendingByCategory('मनोरंजन');
+  }
+  const queries = ROTATION_BUCKET_QUERIES[bucket];
+  if (!queries) return [];
+  const feeds = await Promise.all(queries.map(async (query) => {
+    const url = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=hi&gl=IN&ceid=IN:hi`;
+    try {
+      return await parser.parseURL(url);
+    } catch (err) {
+      console.warn(`[Rotation Fetch] Failed for ${bucket}:`, err.message);
+      return { items: [] };
+    }
+  }));
+  const seen = new Set();
+  const items = feeds.flatMap((feed) => feed.items || []).filter((entry) => {
+    if (!entry.link || seen.has(entry.link)) return false;
+    seen.add(entry.link);
+    return true;
+  }).map((entry) => ({
+    source: `Google News (${bucket})`,
+    type: 'rss',
+    category: ROTATION_BUCKET_CATEGORY[bucket],
+    rotationBucket: bucket,
+    title: entry.title,
+    link: entry.link,
+    pubDate: entry.pubDate || entry.isoDate,
+    views: 0,
+    velocity: 100,
+    snippet: entry.contentSnippet || entry.content || '',
+    sourceImageUrl: extractRssImage(entry)
+  }));
+  return prioritizeNewsStories(items);
+}
