@@ -164,58 +164,64 @@ async function publishReel(pageId, accessToken, videoPath, article, caption) {
   return { type: 'reel', videoId, success: true, videoState: 'PUBLISHED' };
 }
 
-export async function publishToFacebookFeed(article, imageUrl, bloggerUrl, bucket) {
-  const pageId = process.env.FB_PAGE_ID;
-  const accessToken = process.env.FB_PAGE_ACCESS_TOKEN;
-  if (!pageId || !accessToken) throw new Error('[Facebook Feed] FB_PAGE_ID or FB_PAGE_ACCESS_TOKEN is not configured.');
-  if (!imageUrl) throw new Error('[Facebook Feed] No validated article-owned image was available; refusing to publish an unrelated photo.');
+export async function prepareFacebookFeedBanner(article, imageUrl, bucket) {
+  if (!imageUrl) throw new Error('[Facebook Feed] No validated article-owned image is available.');
   const response = await fetch(imageUrl, {
-    headers: { 'User-Agent': USER_AGENT },
+    headers: { 'User-Agent': USER_AGENT, Accept: 'image/avif,image/webp,image/*,*/*;q=0.8', Referer: 'https://news.google.com/' },
     signal: AbortSignal.timeout(30000)
   });
-  if (!response.ok) throw new Error(`[Facebook Feed] Image download failed HTTP ${response.status}.`);
+  if (!response.ok) throw new Error(`[Facebook Feed] Article image download failed HTTP ${response.status}.`);
   const rawImage = Buffer.from(await response.arrayBuffer());
   const sourceMeta = await sharp(rawImage, { failOn: 'none' }).metadata();
-  if (!sourceMeta.width || !sourceMeta.height || sourceMeta.width < 600 || sourceMeta.height < 600) {
-    throw new Error(`[Facebook Feed] Article image rejected: dimensions ${sourceMeta.width || 0}x${sourceMeta.height || 0} are below 600px.`);
+  const aspectRatio = sourceMeta.width && sourceMeta.height ? sourceMeta.width / sourceMeta.height : 0;
+  if (!sourceMeta.width || !sourceMeta.height || sourceMeta.width < 600 || sourceMeta.height < 330 || aspectRatio > 2.6 || aspectRatio < 0.4) {
+    throw new Error(`[Facebook Feed] Article image rejected: ${sourceMeta.width || 0}x${sourceMeta.height || 0}, aspect=${aspectRatio.toFixed(2)}.`);
   }
   console.log(`SOURCE_IMAGE_URL=${response.url || imageUrl} | WIDTH=${sourceMeta.width} | HEIGHT=${sourceMeta.height}`);
   const cleanedImageBuffer = await cleanExternalImage(rawImage);
   const rendered = await renderFeedBannerJpeg(cleanedImageBuffer, article, bucket);
-  const categoryTag = String(article.primaryCategory || 'IndiaNews').replace(/[^A-Za-z0-9\u0900-\u097F_]+/g, '') || 'IndiaNews';
+  console.log(`[Facebook Feed] Banner prepared before Blogger publication: 1080x1350, ${rendered.bannerPath}`);
+  return { rendered, sourceUrl: response.url || imageUrl, width: sourceMeta.width, height: sourceMeta.height };
+}
+
+export async function cleanupPreparedFacebookFeedBanner(prepared) {
+  if (prepared?.rendered?.directory) await rm(prepared.rendered.directory, { recursive: true, force: true });
+}
+
+export async function publishToFacebookFeed(prepared, article, bloggerUrl) {
+  const pageId = process.env.FB_PAGE_ID;
+  const accessToken = process.env.FB_PAGE_ACCESS_TOKEN;
+  if (!pageId || !accessToken) throw new Error('[Facebook Feed] FB_PAGE_ID or FB_PAGE_ACCESS_TOKEN is not configured.');
+  if (!prepared?.rendered?.bannerPath) throw new Error('[Facebook Feed] Banner was not prepared before Blogger publication.');
+  const categoryTag = String(article.primaryCategory || 'IndiaNews').replace(/[^A-Za-z0-9\\u0900-\\u097F_]+/g, '') || 'IndiaNews';
+  const bannerBuffer = await readFile(prepared.rendered.bannerPath);
+  const caption = [
+    article.headline,
+    article.lead ? String(article.lead).split(/\\s+/).slice(0, 35).join(' ') : '',
+    `#NewsYatra #${categoryTag} #HindiNews`,
+    bloggerUrl ? `पूरी खबर पढ़ें: ${bloggerUrl}` : ''
+  ].filter(Boolean).join('\\n\\n');
+  const form = new FormData();
+  form.append('source', new Blob([bannerBuffer], { type: 'image/jpeg' }), 'post-banner.jpg');
+  form.append('caption', caption);
+  form.append('access_token', accessToken);
+  form.append('published', 'true');
+  console.log('[Facebook Feed] endpoint=/{page-id}/photos published=true; no video endpoint is used in post mode.');
+  const postResponse = await fetch(`https://graph.facebook.com/${GRAPH_API_VERSION}/${pageId}/photos`, { method: 'POST', body: form });
+  const result = await readApiJson(postResponse, 'feed banner publish', accessToken);
+  if (!result.id && !result.post_id) throw new Error('[Facebook Feed] Banner upload returned no post ID.');
+  const postId = result.post_id || result.id;
   try {
-    console.log(`[Facebook Feed] Banner generated: 1080x1350, ${rendered.bannerPath}`);
-    const bannerBuffer = await readFile(rendered.bannerPath);
-    const caption = [
-      article.headline,
-      article.lead ? String(article.lead).split(/\s+/).slice(0, 35).join(' ') : '',
-      `#NewsYatra #${categoryTag} #HindiNews`,
-      bloggerUrl ? `पूरी खबर पढ़ें: ${bloggerUrl}` : ''
-    ].filter(Boolean).join('\n\n');
-    const form = new FormData();
-    form.append('source', new Blob([bannerBuffer], { type: 'image/jpeg' }), 'post-banner.jpg');
-    form.append('caption', caption);
-    form.append('access_token', accessToken);
-    form.append('published', 'true');
-    console.log('[Facebook Feed] endpoint=/{page-id}/photos published=true; no video endpoint is used in post mode.');
-    const postResponse = await fetch(`https://graph.facebook.com/${GRAPH_API_VERSION}/${pageId}/photos`, { method: 'POST', body: form });
-    const result = await readApiJson(postResponse, 'feed banner publish', accessToken);
-    if (!result.id && !result.post_id) throw new Error('[Facebook Feed] Banner upload returned no post ID.');
-    const postId = result.post_id || result.id;
-    try {
-      const permalinkRequest = new URL(`https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(postId)}`);
-      permalinkRequest.searchParams.set('fields', 'permalink_url');
-      permalinkRequest.searchParams.set('access_token', accessToken);
-      const permalinkResponse = await fetch(permalinkRequest, { signal: AbortSignal.timeout(15000) });
-      const permalink = await readApiJson(permalinkResponse, 'feed permalink lookup', accessToken);
-      if (permalink.permalink_url) console.log(`[Facebook Feed] Live post URL: ${permalink.permalink_url}`);
-    } catch (error) {
-      console.warn(`[Facebook Feed] Banner published; permalink lookup unavailable: ${error.message}`);
-    }
-    return { type: 'feed-post', id: postId };
-  } finally {
-    await rm(rendered.directory, { recursive: true, force: true });
+    const permalinkRequest = new URL(`https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(postId)}`);
+    permalinkRequest.searchParams.set('fields', 'permalink_url');
+    permalinkRequest.searchParams.set('access_token', accessToken);
+    const permalinkResponse = await fetch(permalinkRequest, { signal: AbortSignal.timeout(15000) });
+    const permalink = await readApiJson(permalinkResponse, 'feed permalink lookup', accessToken);
+    if (permalink.permalink_url) console.log(`[Facebook Feed] Live post URL: ${permalink.permalink_url}`);
+  } catch (error) {
+    console.warn(`[Facebook Feed] Banner published; permalink lookup unavailable: ${error.message}`);
   }
+  return { type: 'feed-post', id: postId };
 }
 
 export async function publishToFacebook(article, imageUrl, bloggerUrl) {
