@@ -138,10 +138,10 @@ export function buildArticleHtml(article, imageUrl, entityPhotos = []) {
 
   const cleanShort = (shortHtml || '').replace(/<img[^>]*>/gi, '');
   const cleanLong = (longHtml || '').replace(/<img[^>]*>/gi, '');
-  const html = `${bannerHtml}\\n${cleanShort}\\n${cleanLong}`.replace(/<img[^>]+src=[\"'](?:null|undefined|)[\"'][^>]*>/gi, '');
-  const heroCount = (html.match(/<img\\b/gi) || []).length;
-  if (heroCount !== 1) throw new Error(`Blogger HTML must contain exactly one hero image; found ${heroCount}.`);
-  return html;
+  const html = bannerHtml + '\n' + cleanShort + '\n' + cleanLong;
+  const heroCount = (html.match(/<img\b/gi) || []).length;
+  if (heroCount !== 1) throw new Error('Blogger HTML must contain exactly one hero image; found ' + heroCount + '.');
+  return html;;
 }
 
 /**
