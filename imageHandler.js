@@ -855,7 +855,8 @@ export async function fetchContextMatchedRealPhoto(
     url: dataUri,
     tier: plan.mode === 'versus' && photos.length < 2 ? 'Broadcast Photo Thumbnail (single-image versus fallback)' : 'Broadcast Photo Thumbnail',
     visualPlan: plan,
-    sourceUrls: photos.map((photo) => photo.url)
+    sourceUrls: photos.map((photo) => photo.url),
+    articleSourceUrls: photos.filter((photo) => photo.label === 'Article OG/RSS image').map((photo) => photo.url)
   };
 }
 
