@@ -60,6 +60,40 @@ export function enforceSingleCategory(title = '', bodyText = '', aiCategory = ''
  * Call Gemini API to write a 600-800 word human-journalist-style Hindi news article
  * with strict Google AdSense policy filtering.
  */
+function parseModelJson(text) {
+  const raw = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  try {
+    const value = JSON.parse(raw);
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+  } catch {
+    const start = raw.indexOf('{');
+    if (start < 0) return null;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < raw.length; i += 1) {
+      const char = raw[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (char === '\\\\') escaped = true;
+        else if (char === '"') inString = false;
+        continue;
+      }
+      if (char === '"') inString = true;
+      else if (char === '{') depth += 1;
+      else if (char === '}' && --depth === 0) {
+        try {
+          const value = JSON.parse(raw.slice(start, i + 1));
+          return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+        } catch {
+          return null;
+        }
+      }
+    }
+    return null;
+  }
+}
+
 export async function generateHindiArticle(newsItem, factsText) {
   const prompt = `आप दैनिक भास्कर और नवभारत टाइम्स के एक अनुभवी, सीनियर हिंदी पत्रकार हैं। नीचे दी गई खबर और तथ्यों के आधार पर 600 से 800 शब्दों का एक 100% ओरिजिनल, मानव-लिखित (human-style) और Google AdSense के नियमों के पूरी तरह अनुकूल हिंदी समाचार लेख लिखें।
 
@@ -146,13 +180,13 @@ ${factsText || 'मुख्य शीर्षक के आधार पर �
         });
         if (res.ok) {
           const cand = await res.json();
-          const hasText = cand?.candidates?.[0]?.content?.parts?.some((p) => p.text && p.text.trim());
-          if (hasText) {
+          const rawCandidateText = cand?.candidates?.[0]?.content?.parts?.map((part) => part.text || '').join('\n').trim();
+          if (rawCandidateText && parseModelJson(rawCandidateText)) {
             data = cand;
             console.log(`[AI_ROUTER] OK via key#${ki + 1} / ${model}`);
             break;
           }
-          console.warn(`[AI_ROUTER_FAILOVER] key#${ki + 1} / ${model} -> empty response`);
+          console.warn(`[AI_ROUTER_FAILOVER] key#${ki + 1} / ${model} -> invalid JSON response`);
           continue;
         }
         lastErr = `Gemini API error (${res.status}) on key#${ki + 1} / ${model}: ${await res.text()}`;
@@ -177,8 +211,13 @@ ${factsText || 'मुख्य शीर्षक के आधार पर �
         });
         if (gRes.ok) {
           const gJson = await gRes.json();
+          const groqText = gJson.choices?.[0]?.message?.content || '';
+          if (!parseModelJson(groqText)) {
+            console.warn(`[AI_ROUTER_FAILOVER] Groq ${gm} -> invalid JSON response`);
+            continue;
+          }
           console.log(`[AI_ROUTER] OK via GROQ_API_KEY (${gm})`);
-          data = { candidates: [{ content: { parts: [{ text: gJson.choices[0].message.content }] } }] };
+          data = { candidates: [{ content: { parts: [{ text: groqText }] } }] };
           break;
         }
       } catch (gErr) {
@@ -196,7 +235,8 @@ ${factsText || 'मुख्य शीर्षक के आधार पर �
     throw new Error('Gemini API returned empty response');
   }
 
-  const parsed = JSON.parse(rawText);
+  const parsed = parseModelJson(rawText);
+  if (!parsed) throw new Error('AI model output did not contain valid article JSON after failovers.');
   if (parsed.skip) {
     return { skip: true, reason: parsed.reason || 'AdSense policy filter' };
   }
