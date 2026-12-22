@@ -100,7 +100,7 @@ async function main() {
   }
 
   if (trendsOnly || !freshCandidates.length) {
-    const trendCandidates = await fetchGoogleTrendsIndia(publishedTrendKeys)
+    const trendCandidates = (await fetchGoogleTrendsIndia(publishedTrendKeys))
       .filter((item) => item.link && !publishedLinks.has(item.link) && (trendsOnly || belongsToPublishMode(item.link, publishMode)));
     if (trendCandidates.length) {
       freshCandidates.push(...trendCandidates);
