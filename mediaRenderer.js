@@ -45,7 +45,7 @@ export async function renderFeedBannerJpeg(cleanedImageBuffer, article, bucket) 
       const fontFamily = '"Noto Sans Devanagari", sans-serif';
       const words = String(title || '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
       let chosen = null;
-      for (const size of [76, 74, 72, 70, 68, 66, 64, 60]) {
+      for (const size of [76, 74, 72, 70, 68]) {
         ctx.font = '800 ' + size + 'px ' + fontFamily;
         const lines = [];
         let line = [];
@@ -60,16 +60,16 @@ export async function renderFeedBannerJpeg(cleanedImageBuffer, article, bucket) 
         if (lines.length <= 3) { chosen = { size, lines }; break; }
         chosen = { size, lines };
       }
-      if (!chosen) chosen = { size: 60, lines: [words] };
+      if (!chosen) chosen = { size: 68, lines: [words] };
       let lines = chosen.lines;
       if (lines.length > 3) {
         const tail = words.slice(-3);
         const prefix = words.slice(0, Math.max(1, words.length - tail.length));
         lines = [prefix, tail];
-        ctx.font = '800 60px ' + fontFamily;
+        ctx.font = '800 68px ' + fontFamily;
         while (lines[0].length > 1 && ctx.measureText(lines[0].join(' ') + '…').width > 952) lines[0].pop();
         lines[0].push('…');
-        chosen.size = 60;
+        chosen.size = 68;
       }
       const highlightFrom = Math.max(0, words.length - (words.length > 5 ? 3 : 2));
       let wordIndex = 0;
