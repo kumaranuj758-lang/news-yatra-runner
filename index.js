@@ -60,7 +60,7 @@ function sourceHeadlineCheck(sourceTitle, article) {
   if (!/[\u0900-\u097f]/u.test(source)) return { ok: true, shared: [] };
   const tokens = (value) => new Set(
     String(value || '').normalize('NFKC').toLocaleLowerCase('hi-IN')
-      .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(/\s+/u)
+      .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim().split(/\s+/u)
       .filter((word) => word.length >= 3 && !SOURCE_TITLE_STOPWORDS.has(word))
   );
   const sourceTokens = tokens(source);
