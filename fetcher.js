@@ -1,5 +1,6 @@
 import Parser from 'rss-parser';
 import { CONFIG } from './config.js';
+import { extractImageSourceCandidates } from './imageUrlUtils.js';
 
 const parser = new Parser({
   customFields: {
@@ -13,17 +14,30 @@ const parser = new Parser({
   }
 });
 
+function extractRssImageCandidates(entry) {
+  const candidates = [];
+  const addMedia = (field) => {
+    const values = Array.isArray(field) ? field : field ? [field] : [];
+    for (const value of values) {
+      const url = value?.$?.url || value?.url || value?.['@_url'];
+      if (url) candidates.push(url);
+    }
+  };
+  addMedia(entry.mediaContent);
+  addMedia(entry.mediaThumbnail);
+  if (entry.enclosure?.url && /^(?:image\/|)$/i.test(entry.enclosure.type || '') || entry.enclosure?.url && /\.(?:jpe?g|png|webp)(?:[?#]|$)/i.test(entry.enclosure.url)) {
+    candidates.push(entry.enclosure.url);
+  }
+  const pageUrl = entry.link || CONFIG.GOOGLE_NEWS_RSS;
+  for (const html of [entry.description, entry.content, entry['content:encoded'], entry.summary, entry.contentSnippet]) {
+    if (!html) continue;
+    candidates.push(...extractImageSourceCandidates(String(html), pageUrl));
+  }
+  return Array.from(new Set(candidates));
+}
+
 function extractRssImage(entry) {
-  const mc = entry.mediaContent;
-  if (Array.isArray(mc) && mc[0]?.$?.url) return mc[0].$.url;
-  if (mc?.$?.url) return mc.$.url;
-  const mt = entry.mediaThumbnail;
-  if (Array.isArray(mt) && mt[0]?.$?.url) return mt[0].$.url;
-  if (mt?.$?.url) return mt.$.url;
-  if (entry.enclosure?.url && /\.(jpe?g|png|webp)/i.test(entry.enclosure.url)) return entry.enclosure.url;
-  const html = entry['content:encoded'] || entry.content || '';
-  const m = html.match(/<img[^>]+src=["']([^"']+)["']/i);
-  return m ? m[1] : null;
+  return extractRssImageCandidates(entry)[0] || null;
 }
 
 /**
@@ -100,7 +114,8 @@ async function fetchGoogleNewsTrending(cutoffTime) {
           views: 0,
           velocity: 100, // baseline priority for fresh Google News items
           snippet: entry.contentSnippet || entry.content || '',
-          sourceImageUrl: extractRssImage(entry)
+          sourceImageUrl: extractRssImage(entry),
+          sourceImageUrls: extractRssImageCandidates(entry)
         });
       }
     }
