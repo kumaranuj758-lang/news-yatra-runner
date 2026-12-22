@@ -12,8 +12,8 @@ import {getBloggerClient,publishToBlogger} from '../bloggerPublisher.js';
 import {prepareFacebookFeedBanner,publishToFacebookFeed,cleanupPreparedFacebookFeedBanner} from '../facebookPublisher.js';
 import {generateAiImage} from './aiImageGenerator.js';
 import {fetchGadgetImage} from './gadgetImageFetcher.js';
-import {chooseKahani,kahaniMood} from './kahaniRunner.js';
-const parser=new Parser(); const MAX_AGE_HOURS=5; const kind=process.env.NEWS_YATRA_KIND||'utility';
+import {chooseKahani,kahaniMood,kahaniHindiTitle,kahaniHindiGenre,kahaniSetting} from './kahaniRunner.js';
+const parser=new Parser(); const MAX_AGE_HOURS=48; const kind=process.env.NEWS_YATRA_KIND||'utility';
 const definitions={
 gaming:{label:'Gaming',badge:'GAMING',feeds:['https://www.ign.com/rss/v2/articles/feed','https://www.pcgamer.com/feeds.xml','https://www.theverge.com/rss/games/index.xml'],terms:/gaming|game|bgmi|gta|minecraft|free fire|call of duty|गेम|गेमिंग|जीटीए/i},
 kahani:{label:'Kahani',badge:'KAHANI',feeds:[],terms:null},
@@ -28,13 +28,14 @@ function clean(s=''){return String(s).replace(/<[^>]*>/g,' ').replace(/&nbsp;|&#
 function esc(s=''){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function age(item){const d=new Date(item.isoDate||item.pubDate||item.published||'');return Number.isFinite(d.getTime())?Math.floor((Date.now()-d.getTime())/60000):null}
 async function parseFeed(url){const r=await fetch(url,{headers:{'User-Agent':'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36 NewsYatra/1.0','Accept':'application/rss+xml, application/atom+xml, application/xml, text/xml, */*','Accept-Language':'hi-IN,hi;q=0.9,en-US;q=0.8'},signal:AbortSignal.timeout(18000)});if(!r.ok)throw new Error('HTTP '+r.status);return parser.parseString(await r.text())}
-const fallbackQueries={gaming:'gaming BGMI GTA 6 mobile game India',gadgets:'smartphone gadget India launch',auto:'car SUV bike launch India',jobs:'government recruitment result admit card India',utility:'Jharkhand Bihar public utility news India'};
+const evergreenTopics={gaming:['BGMI में शुरुआत करने वालों के लिए आसान कंट्रोल और टीम टिप्स','GTA 6 के लिए अब तक की पुष्टि वाली जानकारी और इंतजार की बातें','मोबाइल गेम खेलते समय फोन की बैटरी बचाने के आसान तरीके','ऑनलाइन गेम में सुरक्षित अकाउंट रखने के जरूरी उपाय'],gadgets:['₹10,000 के अंदर बेस्ट 5G स्मार्टफोन चुनने के आसान तरीके','नया फोन लेने से पहले बैटरी और अपडेट में क्या देखें','पुराने फोन को तेज रखने के रोजमर्रा के आसान उपाय','फोन की स्टोरेज खाली करने के सुरक्षित तरीके'],auto:['भारत में बेहतर माइलेज वाली कार चुनने से पहले ये बातें देखें','पहली कार खरीदने से पहले बजट और मेंटेनेंस कैसे जोड़ें','इलेक्ट्रिक स्कूटर लेने से पहले रेंज और चार्जिंग की जांच','कार के टायर और हवा की नियमित जांच क्यों जरूरी है']};
+function evergreenCandidates(log){const queue=evergreenTopics[kind];if(!queue)return [];const count=log.filter(x=>x.rotationBucket===def.label&&String(x.link||'').startsWith('evergreen:'+kind+':')).length;const start=count%queue.length;const rotated=queue.map((title,i)=>({title,link:'evergreen:'+kind+':'+i,isoDate:new Date().toISOString(),ageMinutes:0,creator:'News Yatra Evergreen Editorial',contentSnippet:'रोजमर्रा के फैसलों के लिए आसान जानकारी। सटीक कीमत, फीचर, लॉन्च और उपलब्धता बदल सकती है; प्रकाशित करने से पहले संबंधित आधिकारिक स्रोत से पुष्टि करें.'}));return rotated.slice(start).concat(rotated.slice(0,start));}
 async function candidates(){let out=[];for(const url of def.feeds){try{const f=await parseFeed(url);for(const item of f.items||[]){const mins=age(item);if(mins===null||mins<0||mins>MAX_AGE_HOURS*60)continue;if(def.terms&&!def.terms.test(item.title||''))continue;out.push({...item,feed:url,ageMinutes:mins});}}catch(e){console.warn('[RSS] unavailable:',url,e.message)}}return out.sort((a,b)=>a.ageMinutes-b.ageMinutes)}
 function storyArticle(item,location,genre){const title=clean(item.title)||'आज की जरूरी जानकारी';return {headline:title.slice(0,140),lead:clean(item.contentSnippet||item.content||title).slice(0,700),shortSummary:clean(item.contentSnippet||title).slice(0,260),primaryCategory:def.label,categoryLabels:[def.label],source:item.creator||new URL(item.feed).hostname,sections:[{heading:'इस खबर की पूरी जानकारी',body:clean(item.content||item.contentSnippet||title)}],keyTakeaways:['मुख्य जानकारी को आधिकारिक स्रोत से जांचें।','तारीख और पात्रता की पुष्टि मूल नोटिस में करें।'],faqs:[{q:'अधिक जानकारी कहाँ मिलेगी?',a:'संबंधित आधिकारिक स्रोत पर नवीनतम विवरण देखें।'}],ending:'प्रकाशन से पहले आधिकारिक सूचना की पुष्टि करें।'};}
 function internalLinks(rows){return rows.slice(-2).reverse().map(x=>x.url&&x.title?'<a href="'+esc(x.url)+'">'+esc(x.title)+'</a>':'').join('<br>')}
 async function generateArticle(item, location, genre, title) {
  const prompt=kind==='kahani'
- ? 'Write an original fictional Hindi story 1500-2200 words. Setting: '+location.state+', '+location.city+', '+location.area+'. Genre: '+genre+'. 4-5 short Hindi section headings, natural dialogues, compact paragraphs, strong climax/twist. No real people or businesses accused of wrongdoing. Return JSON with headline, lead, sections array of heading/body, keyTakeaways array, faqs array of q/a, ending.'
+ ? 'Write an original fictional Hindi story in simple, natural everyday conversational Hindi (bolchal ki bhasha), 1500-2200 words. Use short realistic dialogues like ordinary people at home, in a market, or with friends. Avoid formal, textbook, or Sanskritized words. Setting: '+location.state+', '+location.city+', '+location.area+'. Local detail guidance: '+kahaniSetting(location)+'. Genre: '+genre+'. Keep every scene geographically plausible; do not add stereotypical landmarks or industries to residential areas. Use 4-5 short Hindi section headings, compact paragraphs, and a strong climax/twist. No real people or businesses accused of wrongdoing. Return JSON with headline, lead, sections array of heading/body, keyTakeaways array, faqs array of q/a, ending.'
  : 'Write a useful accurate Hindi editorial article based only on feed facts. Do not invent dates, fees, eligibility, prices, specs or claims. Where official details are absent explicitly say verify official source. '+(kind==='jobs'?'Include a compact table object with rows for post/exam name, important dates, fee, age, eligibility, official link; unknown facts say “आधिकारिक नोटिस देखें”. ':'')+(kind==='gadgets'?'Include a spec-comparison table object; unknown values say “आधिकारिक स्रोत से जांचें”. ':'')+(kind==='auto'?'Include a vehicle-comparison table object with price, engine/battery, mileage/range, features, pros/cons; unknown values say “आधिकारिक स्रोत से जांचें”. ':'')+(kind==='gaming'?'Include PC/mobile requirement or release-date table only when supported by source facts. ':'')+(kind==='utility'?'Use step-by-step numbered guidance and a short FAQ. ':'')+'Return JSON with headline, lead, shortSummary, sections array of heading/body (4 or more useful sections), optional table array of {heading,columns,rows}, keyTakeaways (3), faqs (3 q/a), ending. Topic: '+title+'; source facts: '+clean(item.content||item.contentSnippet||title).slice(0,6500);
  const keys=[...(process.env.GEMINI_API_KEYS||'').split(/[\s,;]+/),process.env.GEMINI_API_KEY||''].filter(Boolean);
  const models=[process.env.GEMINI_TEXT_MODEL,CONFIG.GEMINI_MODEL,...(CONFIG.GEMINI_FALLBACK_MODELS||[])].filter((x,i,a)=>x&&a.indexOf(x)===i);
@@ -72,11 +73,11 @@ async function main(){
  const log=readJson('published_posts.json',[]); const used=new Set([...log,...readJson('published_reels.json',[]),...readJson('published_log.json',[])].map(x=>x.link).filter(Boolean));
  let location=null,genre=null,nextState=null,items=[];
  if(kind==='kahani'){const rows=readJson('data/kahaniLocations.json',[]);const selected=chooseKahani(rows,readJson('data/kahaniState.json',{usedIds:[]}));location=selected.location;genre=selected.genre;nextState=selected.nextState;items=[{title:'स्थानीय जीवन से प्रेरित नई कहानी',link:'kahani:'+location.id+':'+genre,isoDate:new Date().toISOString(),ageMinutes:0,contentSnippet:'स्थानीय परिवेश में जीवन, रिश्तों और उम्मीद की एक नई काल्पनिक कहानी।',creator:'News Yatra Editorial'}];}
- else items=await candidates();
+ else {items=await candidates();if(!items.some(x=>!used.has(x.link))){const fallback=evergreenCandidates(log);if(fallback.length){console.log('EVERGREEN_FALLBACK='+kind+' | TOPIC='+fallback.find(x=>!used.has(x.link))?.title);items=fallback;}}}
  const item=items.find(x=>!used.has(x.link));
- if(!item){console.log('SKIPPED_STALE_FEED: no fresh unseen items within 5 hours');return}
+ if(!item){console.log('SKIPPED_STALE_FEED: no unseen RSS or evergreen item within 48 hours');return}
  let title=clean(item.title);
- if(kind==='kahani') title=location.state+' के '+location.city+' ('+location.area+') की '+genre+' कहानी: '+genre.split(' / ')[0]+' का अनोखा मोड़';
+ if(kind==='kahani') title=kahaniHindiTitle(location,genre);
  console.log('SELECTED_CATEGORY='+def.label+' | SELECTED_AGE_MINUTES='+item.ageMinutes+' | SELECTED_TITLE='+title);
  if(location)console.log('KAHANI_LOCATION='+location.state+' / '+location.city+' / '+location.area+' | GENRE='+genre);
  const article=storyArticle(item,location,genre);article.headline=title;article.primaryCategory=def.label;
@@ -92,9 +93,10 @@ async function main(){
  if(['gaming','gadgets','auto'].includes(kind))image=await fetchGadgetImage({title,kind:kind[0].toUpperCase()+kind.slice(1),articleUrl:item.link,item,feeds:def.feeds});
  else {const mood=genre?kahaniMood(genre):'realistic editorial public-interest news';image=await generateAiImage({title,location:location?location.city+', '+location.area:'India',mood});console.log('IMAGE_SOURCE='+image.source+(image.url?' | IMAGE_URL='+image.url:'' )+' | IMAGE_DIMENSIONS=1280x720');}
  const cleanUrl=await cleanAndHost(image.buffer,title);
- const prepared=await prepareFacebookFeedBanner(article,cleanUrl,kind==='kahani'?'Entertainment & High-TRP':kind==='jobs'?'National / Breaking & Utility':'Sports / Tech / Auto / Business');
+ const badgeLabel=kind==='kahani'?'KAHANI · '+kahaniHindiGenre(genre):def.badge;
+ const prepared=await prepareFacebookFeedBanner(article,cleanUrl,badgeLabel);
  try{
-   prepared.rendered=await enhanceBanner(prepared.rendered,def.badge);
+   prepared.rendered=await enhanceBanner(prepared.rendered,badgeLabel);
    const blogger=await getBloggerClient();
    const post=await publishToBlogger(blogger,article,cleanUrl);
    if(!post.url)throw new Error('Blogger response did not include a post URL');
