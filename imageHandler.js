@@ -508,13 +508,6 @@ async function extractArticleImages(articleUrl) {
       else if (key === 'og:image:secure_url') priorities[1].push(value);
       else if (key === 'twitter:image' || key === 'twitter:image:src') priorities[2].push(value);
     }
-    for (const match of html.matchAll(/<link\b[^>]*>/gi)) {
-      const attrs = parseAttributes(match[0]);
-      if (String(attrs.rel || '').toLowerCase().split(/\s+/).includes('image_src') && attrs.href) {
-        priorities[2].push(attrs.href);
-      }
-    }
-
     const collectNewsArticleImages = (node) => {
       if (!node) return;
       if (Array.isArray(node)) {
@@ -523,7 +516,7 @@ async function extractArticleImages(articleUrl) {
       }
       if (typeof node !== 'object') return;
       const types = Array.isArray(node['@type']) ? node['@type'] : [node['@type']];
-      if (types.some((type) => /newsarticle|article/i.test(String(type || '')))) {
+      if (types.some((type) => /newsarticle/i.test(String(type || '')))) {
         const images = Array.isArray(node.image) ? node.image : [node.image];
         for (const image of images) {
           const value = typeof image === 'string' ? image : image?.url || image?.contentUrl;
