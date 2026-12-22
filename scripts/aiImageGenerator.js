@@ -1,7 +1,7 @@
 import sharp from 'sharp';
 const UA='NewsYatra/1.0 (+https://newsyatraofficial.blogspot.com)';
 const blocked=/shutterstock|istock|alamy|gettyimages|depositphotos|123rf|dreamstime/i;
-const rejectEditorial=/newspaper|cutting|paper|document|scan(?:ned)?|\\bpage\\b|\\bbook(?:s)?\\b|plaque|\\bpdf\\b|archive|poster|flyer|\\btext\\b|signboard|\\bmap\\b/i;
+const rejectEditorial=/newspaper|cutting|paper|document|scan|page|book|plaque|pdf|archive|poster|flyer|text|signboard|map/i;
 function safeReason(error){const message=String(error?.message||'');const status=message.match(/HTTP\\s*\\d{3}/i);if(status)return status[0].toUpperCase().replace(/\\s+/g,' ');if(/timeout|timed out|abort/i.test(message))return 'request timeout';return 'request failed';}
 function imageDescription(page,info){const fields=info?.extmetadata||{};return [page?.title,info?.url,info?.thumburl,...Object.values(fields).map(v=>typeof v==='string'?v:v?.value||'')].filter(Boolean).join(' ').replace(/<[^>]*>/g,' ');}
 export async function findWikimediaImage(query){
@@ -14,7 +14,7 @@ export async function findWikimediaImage(query){
   if(!r.ok){reason='HTTP '+r.status;continue;}const j=await r.json();
   for(const page of Object.values(j.query?.pages||{})){
    const info=page.imageinfo?.[0],url=info?.thumburl||info?.url;
-   const metadata=imageDescription(page,info);
+   const metadata=imageDescription(page,info);\n   const mediaType=String(info?.mime||'').toLowerCase();\n   if(/application\\/(?:pdf|postscript)/i.test(mediaType)||/\\.(?:pdf|djvu|ps)(?:[?#]|$)/i.test(String(info?.url||'')))continue;
    if(!url||blocked.test(url)||rejectEditorial.test(metadata))continue;
    if((info.width||0)<600||(info.height||0)<330||info.width/info.height<.4||info.width/info.height>2.6)continue;
    return {url,width:info.width,height:info.height,source:'Wikimedia Commons',description:metadata.slice(0,240)};
