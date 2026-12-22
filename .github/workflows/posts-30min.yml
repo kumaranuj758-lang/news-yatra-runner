@@ -33,11 +33,11 @@ jobs:
           cache: 'npm'
 
       - name: Install Hindi fonts and image cleaner dependencies
-        run: sudo apt-get update && sudo apt-get install -y fonts-noto-core fonts-lohit-deva tesseract-ocr tesseract-ocr-hin python3-opencv python3-pip
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-noto-core fonts-lohit-deva tesseract-ocr tesseract-ocr-hin python3-pip
 
       - name: Install OCR Python binding
         run: |
-          python3 -m pip install --disable-pip-version-check --target "$RUNNER_TEMP/news-yatra-pydeps" pytesseract
+          python3 -m pip install --disable-pip-version-check --target "$RUNNER_TEMP/news-yatra-pydeps" pytesseract opencv-python-headless
           echo "PYTHONPATH=$RUNNER_TEMP/news-yatra-pydeps${PYTHONPATH:+:$PYTHONPATH}" >> "$GITHUB_ENV"
 
       - name: Install dependencies
