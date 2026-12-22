@@ -7,7 +7,7 @@ import { fetchRecentUsedImages, fetchFourTierImage, fetchEntityPhoto, generateSa
 import { runEditorialApprovalLoop } from './editorialGate.js';
 import { inspectBeforePublish } from './qualityInspector.js';
 import { verifyAndSelfHealLivePost } from './liveVerifier.js';
-import { publishToFacebook, publishToFacebookFeed } from './facebookPublisher.js';
+import { publishToFacebook, prepareFacebookFeedBanner, cleanupPreparedFacebookFeedBanner, publishToFacebookFeed } from './facebookPublisher.js';
 import { updateMarketJson } from './marketUpdater.js';
 
 function readLogFile(filePath) {
@@ -70,8 +70,8 @@ async function main() {
   const startBucketIndex = lastBucketIndex >= 0
     ? (lastBucketIndex + 1) % ROTATION_BUCKETS.length
     : publishedLog.length % ROTATION_BUCKETS.length;
-  let selectedBucket = ROTATION_BUCKETS[startBucketIndex];
-  let freshCandidates = [];
+  let selectedBucket = null;
+  const freshCandidates = [];
 
   for (let offset = 0; offset < ROTATION_BUCKETS.length; offset += 1) {
     const bucket = ROTATION_BUCKETS[(startBucketIndex + offset) % ROTATION_BUCKETS.length];
@@ -84,12 +84,13 @@ async function main() {
       return ageMinutes !== null && belongsToPublishMode(item.link, publishMode);
     }).map((item) => ({ ...item, ageMinutes: articleAgeMinutes(item) }));
     if (bucketFresh.length) {
-      selectedBucket = bucket;
+      if (!selectedBucket) selectedBucket = bucket;
       const preferredFresh = bucketFresh.filter((item) => item.ageMinutes <= PREFERRED_MAX_AGE_HOURS * 60);
-      freshCandidates = prioritizeNewsStories(preferredFresh.length ? preferredFresh : bucketFresh);
-      break;
+      const ranked = prioritizeNewsStories(preferredFresh.length ? preferredFresh : bucketFresh);
+      freshCandidates.push(...ranked.map((item) => ({ ...item, rotationBucket: bucket })));
+    } else {
+      console.log(`[Rotation] No fresh unseen RSS articles within ${MAX_AGE_HOURS} hours for bucket: ${bucket}`);
     }
-    console.log(`[Rotation] No fresh unseen RSS articles within ${MAX_AGE_HOURS} hours for bucket: ${bucket}`);
   }
 
   if (!freshCandidates.length) {
@@ -100,7 +101,7 @@ async function main() {
   }
 
   const selected = freshCandidates[0];
-  console.log(`SELECTED_CATEGORY=${selectedBucket} | SELECTED_AGE_MINUTES=${selected.ageMinutes} | SELECTED_TITLE=${String(selected.title || '').replace(/\s+/g, ' ').trim()}`);
+  console.log(`SELECTED_CATEGORY=${selected.rotationBucket} | SELECTED_AGE_MINUTES=${selected.ageMinutes} | SELECTED_TITLE=${String(selected.title || '').replace(/\s+/g, ' ').trim()}`);
   console.log(`[Fetch] Found ${freshCandidates.length} fresh trending stories in selected bucket (max age ${MAX_AGE_HOURS}h).`);
   console.log(`[Priority] #1 score=${selected.priorityScore} title="${selected.title}" category=${selected.category || 'general'}`);
   let publishedCount = 0;
@@ -108,7 +109,10 @@ async function main() {
 
   for (const item of freshCandidates) {
     if (publishedCount >= CONFIG.MAX_POSTS_PER_RUN) break;
+    let preparedFeedBanner = null;
+    const itemBucket = item.rotationBucket || selectedBucket;
     try {
+      console.log(`SELECTED_CATEGORY=${itemBucket} | SELECTED_AGE_MINUTES=${item.ageMinutes} | SELECTED_TITLE=${String(item.title || '').replace(/\s+/g, ' ').trim()}`);
       console.log(`\n[Process] "${item.title}" (${item.source}, priority=${item.priorityScore}, velocity: ${Math.round(item.velocity)}/min)`);
       const facts = await gatherFactsFromGoogleNews(item.title);
       const article = await generateHindiArticle(item, facts);
@@ -123,6 +127,8 @@ async function main() {
       let imgResult = await fetchFourTierImage({
         sourceUrl: item.link,
         sourceImageUrl: item.sourceImageUrl || item.thumbnail || '',
+        sourceImageUrls: item.sourceImageUrls || [],
+        requireArticleImage: publishMode === 'post',
         title: article.headline,
         summary: imageSummary,
         verifiedWikipediaEntity: article.verifiedWikipediaEntity,
@@ -131,11 +137,11 @@ async function main() {
       }, history, 'ny');
       let imageUrl = imgResult.url;
       const articleSourceImageUrl = imgResult.articleSourceUrls?.[0] || null;
-      if (articleSourceImageUrl) {
-        console.log(`[Feed image] Selected validated article-owned image: ${articleSourceImageUrl}`);
-      } else {
-        console.warn('[Feed image] No verified article-owned image is available; Feed photo publishing will fail closed rather than use a random replacement.');
+      if (publishMode === 'post' && !articleSourceImageUrl) {
+        console.warn(`[Skipped - No article image] No validated image for exact article; trying next fresh item: "${item.title}".`);
+        continue;
       }
+      if (articleSourceImageUrl) console.log(`[Feed image] Selected validated article-owned image: ${articleSourceImageUrl}`);
 
       const entityPhotos = [];
       for (const ent of article.entities || []) {
@@ -195,13 +201,16 @@ async function main() {
         console.warn(`[Skipped - Stale] Article exceeded ${MAX_AGE_HOURS} hours or has no valid publish timestamp: "${item.title}"`);
         continue;
       }
+      if (publishMode === 'post') {
+        preparedFeedBanner = await prepareFacebookFeedBanner(article, articleSourceImageUrl, itemBucket);
+      }
       const post = await publishToBlogger(blogger, article, imageUrl, entityPhotos);
       console.log(`[Published] ${post.url} | Single Category: ${gateResult.category} | Gate: ${gateResult.tier} (${gateResult.attempts} attempts)`);
       await verifyAndSelfHealLivePost(blogger, post, imageUrl);
 
       try {
         const fbRes = publishMode === 'post'
-          ? await publishToFacebookFeed(article, articleSourceImageUrl, post.url, selectedBucket)
+          ? await publishToFacebookFeed(preparedFeedBanner, article, post.url)
           : await publishToFacebook(article, imageUrl, post.url);
         if (fbRes?.type === 'reel') {
           console.log(`[Facebook Reel] published: video_id=${fbRes.videoId} video_state=PUBLISHED success=true`);
@@ -217,7 +226,7 @@ async function main() {
       modeLog.push({
         link: item.link,
         title: article.headline,
-        rotationBucket: selectedBucket,
+        rotationBucket: itemBucket,
         postUrl: post.url,
         publishMode,
         publishedAt: new Date().toISOString()
@@ -226,6 +235,11 @@ async function main() {
       publishedCount += 1;
     } catch (err) {
       console.error(`[Error] Failed processing "${item.title}":`, err.message);
+    } finally {
+      if (preparedFeedBanner) {
+        try { await cleanupPreparedFacebookFeedBanner(preparedFeedBanner); }
+        catch (cleanupError) { console.warn(`[Facebook Feed] Prepared banner cleanup failed: ${cleanupError.message}`); }
+      }
     }
   }
 
