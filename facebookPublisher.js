@@ -187,7 +187,6 @@ async function publishReel(pageId, accessToken, videoPath, article, caption) {
     video_id: videoId,
     upload_phase: 'finish',
     video_state: 'PUBLISHED',
-    title: String(article.headline || 'News Yatra').slice(0, 100),
     description: `${caption}\n\n#NewsYatra #HindiNews #IndiaNews #Reels`
   });
   const finishResponse = await fetch(`https://graph.facebook.com/${GRAPH_API_VERSION}/${pageId}/video_reels`, {
