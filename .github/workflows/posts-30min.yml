@@ -4,6 +4,12 @@ on:
   schedule:
     - cron: '*/30 * * * *'
   workflow_dispatch:
+    inputs:
+      trend_only:
+        description: 'Test Google Trends India topic selection only'
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: news-yatra-posts
@@ -69,6 +75,7 @@ jobs:
           GH_ASSETS_TOKEN: ${{ secrets.GH_ASSETS_TOKEN }}
           FORCE_RUN: ${{ github.event_name == 'workflow_dispatch' }}
           PUBLISH_MODE: post
+          TREND_MODE: ${{ inputs.trend_only && 'only' || '' }}
         run: node index.js
 
       - name: Commit Post history
