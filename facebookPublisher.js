@@ -10,13 +10,96 @@ const execFileAsync = promisify(execFile);
 const GRAPH_API_VERSION = 'v27.0';
 const USER_AGENT = 'NewsYatra/1.0 (https://newsyatraofficial.blogspot.com)';
 
+function cleanCaptionText(value) {
+  return String(value || '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;|&#160;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/[*#_~`]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isHindiCaptionText(value) {
+  const text = cleanCaptionText(value);
+  const devanagari = (text.match(/[\u0900-\u097F]/g) || []).length;
+  const latin = (text.match(/[A-Za-z]/g) || []).length;
+  return devanagari >= 8 && devanagari >= latin * 0.7;
+}
+
+function normalizedCaptionText(value) {
+  return cleanCaptionText(value).toLocaleLowerCase('hi-IN').replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+function relevantHashtags(article) {
+  const context = [article.primaryCategory, article.headline, article.lead].map(cleanCaptionText).join(' ');
+  let topicTag = '#देशखबर';
+  if (/बिग\s*बॉस|bigg\s*boss|बॉलीवुड|फिल्म|ओटीटी|मनोरंजन|reality/i.test(context)) {
+    topicTag = /बिग\s*बॉस|bigg\s*boss/i.test(context) ? '#बिगबॉस' : /बॉलीवुड|फिल्म|ओटीटी/i.test(context) ? '#बॉलीवुड' : '#मनोरंजन';
+  } else if (/क्रिकेट|t20|वनडे|मैच|खेल/i.test(context)) {
+    topicTag = /क्रिकेट|t20|वनडे/i.test(context) ? '#क्रिकेट' : '#खेल';
+  } else if (/नौकरी|रोजगार|भर्ती|रिजल्ट/i.test(context)) {
+    topicTag = '#नौकरी';
+  } else if (/गैजेट|स्मार्टफोन|फोन|तकनीक|टेक/i.test(context)) {
+    topicTag = '#गैजेट्स';
+  } else if (/ऑटो|कार|बाइक|गाड़ी|वाहन/i.test(context)) {
+    topicTag = '#ऑटो';
+  } else if (/योजना|सरकार|मंत्रालय|नीति/i.test(context)) {
+    topicTag = '#सरकारीयोजना';
+  } else if (/कहानी|प्रेम|परिवार|रहस्य/i.test(context)) {
+    topicTag = '#कहानी';
+  } else if (/वायरल|ट्रेंड|सोशल मीडिया/i.test(context)) {
+    topicTag = '#वायरलखबर';
+  }
+  return [...new Set(['#NewsYatra', '#हिंदीखबर', '#भारत', topicTag, '#ताज़ाखबर'])].slice(0, 6);
+}
+
 function captionFor(article, bloggerUrl) {
-  const parts = [article.headline];
-  if (article.lead) parts.push(article.lead);
-  else if (article.sections?.[0]?.body) parts.push(article.sections[0].body);
-  const summary = parts.join(' ').split(/\s+/).slice(0, 85).join(' ');
+  const headline = cleanCaptionText(article.headline);
+  const lead = cleanCaptionText(article.lead);
+  const section = cleanCaptionText(article.sections?.[0]?.body);
+  const usableHeadline = isHindiCaptionText(headline) ? headline : '';
+  const usableLead = isHindiCaptionText(lead) ? lead : '';
+  const usableSection = isHindiCaptionText(section) ? section : '';
+
+  const hookSource = usableHeadline || usableLead || usableSection;
+  const firstClause = hookSource.split(/[।!?;:—|]/)[0].trim();
+  const hookWords = firstClause.split(/\s+/).filter(Boolean);
+  const hook = hookWords.length > 0 && hookWords.length <= 9
+    ? `बड़ी खबर: ${firstClause}`
+    : 'आज की बड़ी खबर';
+
+  const headlineKey = normalizedCaptionText(headline);
+  const bodyCandidates = [usableLead, usableSection]
+    .filter((text) => text && normalizedCaptionText(text) !== headlineKey);
+  const body = [];
+  const seen = new Set();
+  for (const candidate of bodyCandidates) {
+    const sentence = candidate.split(/(?<=[।!?])\s+/)[0].trim();
+    const key = normalizedCaptionText(sentence);
+    if (!sentence || !key || seen.has(key) || key === headlineKey) continue;
+    seen.add(key);
+    body.push(sentence);
+    if (body.length === 2) break;
+  }
+  if (!body.length) body.push('इस खबर की पूरी जानकारी नीचे दिए गए लिंक पर पढ़ें।');
+
   const linkLine = bloggerUrl ? `पूरी खबर पढ़ें: ${bloggerUrl}` : '';
-  return [summary, '#NewsYatra #HindiNews #IndiaNews #Reels', linkLine].filter(Boolean).join('\n\n');
+  const question = 'आपकी इस पर क्या राय है? कमेंट में बताएं।';
+  return [hook, body.join(' '), linkLine, relevantHashtags(article).join(' '), question]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+function reelDurationSeconds(article) {
+  const script = [article.headline, article.lead, ...(article.sections || []).map((section) => section.body)]
+    .map(cleanCaptionText)
+    .join(' ');
+  const wordCount = script.split(/\s+/).filter(Boolean).length;
+  const estimatedSeconds = Math.ceil(wordCount / 2.4);
+  return Math.min(45, Math.max(12, estimatedSeconds));
 }
 
 function safeErrorText(text, token) {
@@ -84,7 +167,9 @@ async function cleanExternalImage(imageBuffer) {
   }
 }
 
-async function createReelVideo(imageBuffer, headline) {
+async function createReelVideo(imageBuffer, article) {
+  const headline = article.headline;
+  const durationSeconds = reelDurationSeconds(article);
   const directory = await mkdtemp(path.join(os.tmpdir(), 'news-yatra-reel-'));
   const imagePath = path.join(directory, 'image.jpg');
   const overlayPath = path.join(directory, 'headline-overlay.png');
@@ -99,13 +184,13 @@ async function createReelVideo(imageBuffer, headline) {
       '-hide_banner', '-loglevel', 'error', '-y',
       '-loop', '1', '-framerate', '25', '-i', imagePath,
       '-loop', '1', '-framerate', '25', '-i', overlayPath,
-      '-filter_complex', filter, '-map', '[outv]', '-frames:v', '300',
+      '-filter_complex', filter, '-map', '[outv]', '-frames:v', String(durationSeconds * 25),
       '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23',
       '-pix_fmt', 'yuv420p', '-movflags', '+faststart', videoPath
     ], { timeout: 120000, maxBuffer: 1024 * 1024 });
     const details = await stat(videoPath);
     if (!details.size) throw new Error('FFmpeg produced an empty MP4.');
-    console.log(`[Facebook Reel] MP4 generated: 1080x1920, 12 seconds, ${details.size} bytes.`);
+    console.log(`[Facebook Reel] MP4 generated: 1080x1920, ${durationSeconds} seconds (script estimate), ${details.size} bytes.`);
     return { directory, videoPath };
   } catch (error) {
     await rm(directory, { recursive: true, force: true });
@@ -150,7 +235,7 @@ async function publishReel(pageId, accessToken, videoPath, article, caption) {
     video_id: videoId,
     upload_phase: 'finish',
     video_state: 'PUBLISHED',
-    description: `${caption}\n\n#NewsYatra #HindiNews #IndiaNews #Reels`
+    description: caption
   });
   const finishResponse = await fetch(`https://graph.facebook.com/${GRAPH_API_VERSION}/${pageId}/video_reels`, {
     method: 'POST',
@@ -193,14 +278,8 @@ export async function publishToFacebookFeed(prepared, article, bloggerUrl) {
   const accessToken = process.env.FB_PAGE_ACCESS_TOKEN;
   if (!pageId || !accessToken) throw new Error('[Facebook Feed] FB_PAGE_ID or FB_PAGE_ACCESS_TOKEN is not configured.');
   if (!prepared?.rendered?.bannerPath) throw new Error('[Facebook Feed] Banner was not prepared before Blogger publication.');
-  const categoryTag = String(article.primaryCategory || 'IndiaNews').replace(/[^A-Za-z0-9\u0900-\u097F_]+/g, '') || 'IndiaNews';
   const bannerBuffer = await readFile(prepared.rendered.bannerPath);
-  const caption = [
-    article.headline,
-    article.lead ? String(article.lead).split(/\s+/).slice(0, 35).join(' ') : '',
-    `#NewsYatra #${categoryTag} #HindiNews`,
-    bloggerUrl ? `पूरी खबर पढ़ें: ${bloggerUrl}` : ''
-  ].filter(Boolean).join('\n\n');
+  const caption = captionFor(article, bloggerUrl);
   const form = new FormData();
   form.append('source', new Blob([bannerBuffer], { type: 'image/jpeg' }), 'post-banner.jpg');
   form.append('caption', caption);
@@ -240,7 +319,7 @@ export async function publishToFacebook(article, imageUrl, bloggerUrl) {
   const cleanedImageBuffer = await cleanExternalImage(imageBuffer);
   const caption = captionFor(article, bloggerUrl);
 
-  const video = await createReelVideo(cleanedImageBuffer, article.headline);
+  const video = await createReelVideo(cleanedImageBuffer, article);
 
   try {
     return await publishReel(pageId, accessToken, video.videoPath, article, caption);
