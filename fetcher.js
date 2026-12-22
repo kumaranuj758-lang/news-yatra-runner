@@ -279,39 +279,125 @@ const ROTATION_BUCKET_CATEGORY = {
   'Sports / Tech / Auto / Business': 'बिज़नेस'
 };
 
-export async function fetchStoriesByRotationBucket(bucket) {
-  if (bucket === 'Entertainment & High-TRP') {
-    return fetchTrendingByCategory('मनोरंजन');
+const DIRECT_ROTATION_FEEDS = {
+  'Entertainment & High-TRP': [
+    { name: 'ABP Live Bollywood', url: 'https://www.abplive.com/entertainment/bollywood/feed' },
+    { name: 'ABP Live Television', url: 'https://www.abplive.com/entertainment/television/feed' },
+    { name: 'ABP Live OTT', url: 'https://www.abplive.com/entertainment/ott/feed' },
+    { name: 'Aaj Tak Hindi', url: 'https://www.aajtak.in/rssfeeds?id=home' }
+  ],
+  'Viral & Trending India': [
+    { name: 'ABP Live Trending', url: 'https://www.abplive.com/trending/feed' },
+    { name: 'Aaj Tak Hindi', url: 'https://www.aajtak.in/rssfeeds?id=home' },
+    { name: 'Amar Ujala Breaking', url: 'https://www.amarujala.com/rss/breaking-news.xml' }
+  ],
+  'National / Breaking & Utility': [
+    { name: 'BBC Hindi', url: 'https://feeds.bbci.co.uk/hindi/rss.xml' },
+    { name: 'ABP Live India', url: 'https://www.abplive.com/news/india/feed' },
+    { name: 'Aaj Tak Hindi', url: 'https://www.aajtak.in/rssfeeds?id=home' }
+  ],
+  'Sports / Tech / Auto / Business': [
+    { name: 'ABP Live Sports', url: 'https://www.abplive.com/sports/feed' },
+    { name: 'ABP Live Technology', url: 'https://www.abplive.com/technology/feed' },
+    { name: 'ABP Live Business', url: 'https://www.abplive.com/business/feed' },
+    { name: 'ABP Live Auto', url: 'https://www.abplive.com/auto/feed' }
+  ]
+};
+
+const DIRECT_FEED_UA = 'Mozilla/5.0 (compatible; NewsYatraBot/1.0; +https://newsyatraofficial.blogspot.com/)';
+
+async function parseEditorialFeed(feed) {
+  try {
+    const response = await fetch(feed.url, {
+      headers: {
+        'User-Agent': DIRECT_FEED_UA,
+        Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8'
+      },
+      signal: AbortSignal.timeout(12000)
+    });
+    if (!response.ok) {
+      console.warn(`[Direct RSS] publisher=${feed.name} status=${response.status}; skipping feed.`);
+      return [];
+    }
+    const xml = await response.text();
+    const parsed = await parser.parseString(xml);
+    return (parsed.items || []).map((entry) => {
+      const sourceImageUrls = extractRssImageCandidates(entry);
+      return {
+        source: feed.name,
+        type: 'rss',
+        title: entry.title,
+        link: entry.link,
+        pubDate: entry.pubDate || entry.isoDate,
+        views: 0,
+        velocity: 100,
+        snippet: entry.contentSnippet || entry.contentEncoded || entry.description || entry.content || '',
+        sourceImageUrl: sourceImageUrls[0] || null,
+        sourceImageUrls
+      };
+    });
+  } catch (err) {
+    console.warn(`[Direct RSS] publisher=${feed.name} error=${err?.name || 'Error'}; skipping feed.`);
+    return [];
   }
-  const queries = ROTATION_BUCKET_QUERIES[bucket];
+}
+
+export async function fetchStoriesByRotationBucket(bucket) {
+  const directFeeds = DIRECT_ROTATION_FEEDS[bucket] || [];
+  const directGroups = await Promise.all(directFeeds.map(parseEditorialFeed));
+  const directItems = directGroups.flat().map((item) => ({
+    ...item,
+    category: ROTATION_BUCKET_CATEGORY[bucket] || (bucket === 'Entertainment & High-TRP' ? 'मनोरंजन' : 'देश'),
+    rotationBucket: bucket
+  }));
+  const freshDirect = directItems.filter((item) => articleAgeMinutes(item) !== null);
+  if (freshDirect.length) {
+    const unique = new Map();
+    for (const item of freshDirect) if (item.link && !unique.has(item.link)) unique.set(item.link, item);
+    console.info(`[Direct RSS] bucket=${bucket} fresh=${unique.size}; Google News fallback not needed.`);
+    return prioritizeNewsStories([...unique.values()]);
+  }
+
+  console.warn(`[Direct RSS] bucket=${bucket} has no fresh items; using Google News as secondary fallback.`);
+  const queries = bucket === 'Entertainment & High-TRP'
+    ? ENTERTAINMENT_QUERIES
+    : ROTATION_BUCKET_QUERIES[bucket];
   if (!queries) return [];
   const feeds = await Promise.all(queries.map(async (query) => {
     const url = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=hi&gl=IN&ceid=IN:hi`;
     try {
-      return await parser.parseURL(url);
+      const response = await fetch(url, {
+        headers: { 'User-Agent': DIRECT_FEED_UA, Accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8' },
+        signal: AbortSignal.timeout(10000)
+      });
+      if (!response.ok) {
+        console.warn(`[Google News RSS fallback] bucket=${bucket} status=${response.status}; skipping.`);
+        return { items: [] };
+      }
+      return parser.parseString(await response.text());
     } catch (err) {
-      console.warn(`[Rotation Fetch] Failed for ${bucket}:`, err.message);
+      console.warn(`[Google News RSS fallback] bucket=${bucket} error=${err?.name || 'Error'}; skipping.`);
       return { items: [] };
     }
   }));
-  const seen = new Set();
-  const items = feeds.flatMap((feed) => feed.items || []).filter((entry) => {
-    if (!entry.link || seen.has(entry.link)) return false;
-    seen.add(entry.link);
-    return true;
-  }).map((entry) => ({
-    source: `Google News (${bucket})`,
-    type: 'rss',
-    category: ROTATION_BUCKET_CATEGORY[bucket],
-    rotationBucket: bucket,
-    title: entry.title,
-    link: entry.link,
-    pubDate: entry.pubDate || entry.isoDate,
-    views: 0,
-    velocity: 100,
-    snippet: entry.contentSnippet || entry.content || '',
-    sourceImageUrl: extractRssImage(entry),
-          sourceImageUrls: extractRssImageCandidates(entry)
-  }));
-  return prioritizeNewsStories(items);
+  const unique = new Map();
+  for (const entry of feeds.flatMap((feed) => feed.items || [])) {
+    const sourceImageUrls = extractRssImageCandidates(entry);
+    if (!entry.link || unique.has(entry.link)) continue;
+    unique.set(entry.link, {
+      source: 'Google News RSS (secondary fallback)',
+      type: 'rss',
+      category: ROTATION_BUCKET_CATEGORY[bucket] || (bucket === 'Entertainment & High-TRP' ? 'मनोरंजन' : 'देश'),
+      rotationBucket: bucket,
+      title: entry.title,
+      link: entry.link,
+      pubDate: entry.pubDate || entry.isoDate,
+      views: 0,
+      velocity: 100,
+      snippet: entry.contentSnippet || entry.contentEncoded || entry.description || entry.content || '',
+      sourceImageUrl: sourceImageUrls[0] || null,
+      sourceImageUrls
+    });
+  }
+  return prioritizeNewsStories([...unique.values()].filter((item) => articleAgeMinutes(item) !== null));
 }
