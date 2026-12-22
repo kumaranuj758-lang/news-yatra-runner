@@ -213,16 +213,16 @@ export async function publishToFacebookFeed(article, imageUrl, bloggerUrl, bucke
   const rawImage = Buffer.from(await response.arrayBuffer());
   const cleanedImageBuffer = await cleanExternalImage(rawImage);
   const rendered = await renderFeedBannerJpeg(cleanedImageBuffer, article, bucket);
-  const categoryTag = String(article.primaryCategory || 'IndiaNews').replace(/[^A-Za-z0-9\\u0900-\\u097F_]+/g, '') || 'IndiaNews';
+  const categoryTag = String(article.primaryCategory || 'IndiaNews').replace(/[^A-Za-z0-9\u0900-\u097F_]+/g, '') || 'IndiaNews';
   try {
     console.log(`[Facebook Feed] Banner generated: 1080x1350, ${rendered.bannerPath}`);
     const bannerBuffer = await readFile(rendered.bannerPath);
     const caption = [
       article.headline,
-      article.lead ? String(article.lead).split(/\\s+/).slice(0, 35).join(' ') : '',
+      article.lead ? String(article.lead).split(/\s+/).slice(0, 35).join(' ') : '',
       `#NewsYatra #${categoryTag} #HindiNews`,
       bloggerUrl ? `पूरी खबर पढ़ें: ${bloggerUrl}` : ''
-    ].filter(Boolean).join('\\n\\n');
+    ].filter(Boolean).join('\n\n');
     const form = new FormData();
     form.append('source', new Blob([bannerBuffer], { type: 'image/jpeg' }), 'post-banner.jpg');
     form.append('caption', caption);
