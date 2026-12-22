@@ -229,8 +229,9 @@ ${factsText || 'मुख्य शीर्षक के आधार पर �
         if (gRes.ok) {
           const gJson = await gRes.json();
           const groqText = gJson.choices?.[0]?.message?.content || '';
-          if (!parseModelJson(groqText)) {
-            console.warn(`[AI_ROUTER_FAILOVER] Groq ${gm} -> invalid JSON response`);
+          const parsedGroq = parseModelJson(groqText);
+          if (!parsedGroq || (!parsedGroq.skip && !publicArticleIsHindi(parsedGroq))) {
+            console.warn(`[AI_ROUTER_FAILOVER] Groq ${gm} -> invalid JSON or non-Devanagari public text`);
             continue;
           }
           console.log(`[AI_ROUTER] OK via GROQ_API_KEY (${gm})`);
