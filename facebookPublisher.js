@@ -90,12 +90,14 @@ async function cleanExternalImage(imageBuffer) {
     const details = await stat(outputPath);
     if (!details.size) throw new Error('Cleaner produced an empty image.');
     console.log('[Media cleaner] Using cleaned source image before Reel framing and headline overlay.');
+    console.log(`MEDIA_CLEANED: source=image, pass=ocr-boxes+corner-zones+bottom-ticker, output_path=${outputPath}`);
     return await readFile(outputPath);
   } catch (error) {
     console.warn(`[Media cleaner] WARNING: Python cleaner failed; applying guaranteed sharp corner and ticker blur. Reason: ${error.message}`);
     const fallbackBuffer = await emergencyBlurZones(await readFile(inputPath));
     await writeFile(outputPath, fallbackBuffer);
     console.log(`BLUR_APPLIED: detected_boxes=0, fallback_zones=ON, output_path=${outputPath}`);
+    console.log(`MEDIA_CLEANED: source=image, pass=emergency-corner-zones+bottom-ticker, output_path=${outputPath}`);
     return fallbackBuffer;
   } finally {
     await rm(directory, { recursive: true, force: true });
