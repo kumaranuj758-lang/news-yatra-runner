@@ -794,7 +794,7 @@ export async function fetchContextMatchedRealPhoto(
   if (photos.length < targetCount && visionChecks < maxVisionChecks) {
     for (const hit of await searchGoogleNewsArticleImages(title)) {
       if (sourceVisionChecks >= maxSourceVisionChecks) break;
-      await tryImage(hit.url, 'Article OG/RSS image', plan.subjects[photos.length] || plan.subjects[0] || '');
+      await tryImage(hit.url, 'Google News search image', plan.subjects[photos.length] || plan.subjects[0] || '');
       if (photos.length >= targetCount || visionChecks >= maxVisionChecks || sourceVisionChecks >= maxSourceVisionChecks) break;
     }
   }
