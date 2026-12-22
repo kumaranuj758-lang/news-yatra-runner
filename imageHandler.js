@@ -790,7 +790,7 @@ export async function fetchContextMatchedRealPhoto(
   const seenUrls = new Set();
   const downloadedImages = new Map();
   const maxVisionChecks = 8;
-  const maxSourceVisionChecks = 2;
+  const maxSourceVisionChecks = 6;
   let visionChecks = 0;
   let sourceVisionChecks = 0;
 
@@ -830,7 +830,7 @@ export async function fetchContextMatchedRealPhoto(
     const visionTarget = [title, query].filter(Boolean).join(' | ');
     const isWikimediaEditorial = /(^|\.)wikimedia\.org$/i.test(host);
     const verdict = await verifyImageWithGeminiVision(dl.buf, dl.mime, visionTarget, {
-      allowOnApiError: isSourceImage || isWikimediaEditorial
+      allowOnApiError: isWikimediaEditorial
     });
     if (!verdict.approved) {
       console.info(`[Thumbnail][Candidate] rejected source=${label} host=${host} reason=${verdict.reason}.`);
@@ -845,19 +845,27 @@ export async function fetchContextMatchedRealPhoto(
     console.info(`[Thumbnail][Candidate] accepted source=${label} host=${host} vision=${verdict.reason}.`);
   };
 
-  // Prefer direct image URLs carried by the publisher RSS item. Fetch article HTML only when RSS has no image.
-  const articleImages = [];
-  articleImages.push(...(Array.isArray(sourceImageUrls) ? sourceImageUrls : []));
-  if (sourceImageUrl) articleImages.push(sourceImageUrl);
-  const uniqueRssImages = Array.from(new Set(articleImages.filter(Boolean)));
-  if (!uniqueRssImages.length && sourceUrl) articleImages.push(...await extractArticleImages(sourceUrl));
-  console.info(`[Thumbnail][Source] article_image_candidates=${new Set(articleImages).size} rss_candidates=${uniqueRssImages.length}.`);
-  for (const url of Array.from(new Set(articleImages))) {
-    if (sourceVisionChecks >= maxSourceVisionChecks) break;
-    const query = plan.subjects[photos.length] || plan.subjects[0] || '';
-    await tryImage(url, 'Article OG/RSS image', query);
-    if (photos.length >= targetCount || visionChecks >= maxVisionChecks || sourceVisionChecks >= maxSourceVisionChecks) break;
+  // Try only the RSS item's own primary media fields first. If those fail validation, use canonical article metadata.
+  const rssImages = Array.from(new Set([
+    ...(Array.isArray(sourceImageUrls) ? sourceImageUrls : []),
+    sourceImageUrl
+  ].filter(Boolean)));
+  const tryArticleImageCandidates = async (candidates) => {
+    for (const url of candidates) {
+      if (photos.some((photo) => photo.label === 'Article OG/RSS image') || sourceVisionChecks >= maxSourceVisionChecks) break;
+      await tryImage(url, 'Article OG/RSS image', plan.subjects[0] || '');
+      if (visionChecks >= maxVisionChecks) break;
+    }
+  };
+  console.info(`[Thumbnail][Source] rss_primary_candidates=${rssImages.length}.`);
+  await tryArticleImageCandidates(rssImages);
+  let metadataImages = [];
+  if (!photos.some((photo) => photo.label === 'Article OG/RSS image') && sourceUrl) {
+    metadataImages = await extractArticleImages(sourceUrl);
+    console.info(`[Thumbnail][Source] canonical_metadata_candidates=${metadataImages.length}.`);
+    await tryArticleImageCandidates(metadataImages);
   }
+  console.info(`[Thumbnail][Source] accepted_article_image=${photos.some((photo) => photo.label === 'Article OG/RSS image')}.`);
 
   // Google News RSS publisher links are a second source-article image path, before image search.
   if (!requireArticleImage && photos.length < targetCount && visionChecks < maxVisionChecks) {
