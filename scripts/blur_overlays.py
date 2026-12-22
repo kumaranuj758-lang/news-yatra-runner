@@ -196,8 +196,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("kind", choices=("image", "video", "inspect"))
     parser.add_argument("--input", required=True)
-    parser.add_argument("--output", required=True)
+    parser.add_argument("--output")
     args = parser.parse_args()
+    if args.kind != "inspect" and not args.output:
+        parser.error("--output is required for image and video cleaning")
     try:
         return inspect_image(args.input) if args.kind == "inspect" else (clean_image(args.input, args.output) if args.kind == "image" else clean_video(args.input, args.output))
     except Exception as exc:
