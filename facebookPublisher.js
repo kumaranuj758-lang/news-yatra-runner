@@ -258,9 +258,9 @@ export async function publishToFacebookFeed(article, imageUrl, bloggerUrl) {
     const bannerBuffer = await readFile(bannerPath);
     const caption = [
       article.headline,
-      article.lead ? String(article.lead).split(/\\s+/).slice(0, 35).join(' ') : '',
+      article.lead ? String(article.lead).split(/\s+/).slice(0, 35).join(' ') : '',
       bloggerUrl ? `पूरी खबर पढ़ें: ${bloggerUrl}` : ''
-    ].filter(Boolean).join('\\n\\n');
+    ].filter(Boolean).join('\n\n');
     const form = new FormData();
     form.append('source', new Blob([bannerBuffer], { type: 'image/jpeg' }), 'post-banner.jpg');
     form.append('caption', caption);
