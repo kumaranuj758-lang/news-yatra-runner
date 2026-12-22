@@ -31,11 +31,11 @@ const HINDI={
 };
 const GENRE_HI={
   'Love / Romantic':['प्रेम','दिल की अनोखी बात'],
-  'Horror / Paranormal':['डर और रहस्य','उस रात का राज'],
-  'Suspense / Mystery':['रहस्य','छिपा हुआ सच'],
-  'Emotional / Family':['परिवार','रिश्तों की ताकत'],
-  'Inspirational / Struggle-to-Success':['हौसला','मेहनत का फल'],
-  'Social / Twist Ending':['समाज','एक अनोखा मोड़']
+  'Horror / Paranormal':['डरावनी','उस रात का राज'],
+  'Suspense / Mystery':['रहस्यमयी','छिपा हुआ सच'],
+  'Emotional / Family':['पारिवारिक','रिश्तों की ताकत'],
+  'Inspirational / Struggle-to-Success':['प्रेरणादायक','मेहनत का फल'],
+  'Social / Twist Ending':['सामाजिक','एक अनोखा मोड़']
 };
 const LOCAL_FLAVOR={
   'Dhanbad|Hirapur':'रिहायशी गलियाँ, छोटी दुकानें, कॉलेज रोड और शाम की आम आवाजाही; यहाँ कोयला खदान का दृश्य न जोड़ें।',
