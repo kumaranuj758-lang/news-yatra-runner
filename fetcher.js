@@ -246,6 +246,76 @@ export function articleAgeMinutes(item, now = Date.now()) {
   return ageMinutes;
 }
 
+function decodeTrendXml(value = '') {
+  return String(value).replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<').replace(/&gt;/g, ' ')
+    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, code) => String.fromCodePoint(parseInt(code, 16))).trim();
+}
+
+function trendTag(block, tag) {
+  const match = block.match(new RegExp('<' + tag + '(?:\\\\s[^>]*)?>([\\\\s\\\\S]*?)</' + tag + '>', 'i'));
+  return match ? decodeTrendXml(match[1]) : '';
+}
+
+export async function fetchGoogleTrendsIndia(publishedTrendKeys = new Set()) {
+  const endpoint = 'https://trends.google.com/trending/rss?geo=IN';
+  try {
+    const response = await fetch(endpoint, {
+      headers: { 'User-Agent': DIRECT_FEED_UA, Accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8' },
+      signal: AbortSignal.timeout(15000)
+    });
+    if (!response.ok) {
+      console.warn('[Google Trends India] status=' + response.status + '; skipping trends fallback.');
+      return [];
+    }
+    const xml = await response.text();
+    const parsed = await parser.parseString(xml);
+    const blocks = [...xml.matchAll(/<item\\\\b[^>]*>([\\\\s\\\\S]*?)<\\\\/item>/gi)].map((match) => match[1]);
+    const candidates = [];
+    for (let index = 0; index < (parsed.items || []).length; index += 1) {
+      const entry = parsed.items[index];
+      const trendTopic = String(entry.title || '').trim();
+      const trendTopicKey = trendTopic.toLocaleLowerCase('en-IN').normalize('NFKC').replace(/[^\\\\p{L}\\\\p{N}]+/gu, '');
+      const ageMinutes = articleAgeMinutes({ pubDate: entry.pubDate || entry.isoDate });
+      if (!trendTopic || !trendTopicKey || publishedTrendKeys.has(trendTopicKey) || ageMinutes === null) continue;
+      const block = blocks[index] || '';
+      const newsBlocks = [...block.matchAll(/<ht:news_item\\\\b[^>]*>([\\\\s\\\\S]*?)<\\\\/ht:news_item>/gi)].map((match) => match[1]);
+      const news = newsBlocks.map((newsBlock) => ({
+        title: trendTag(newsBlock, 'ht:news_item_title'),
+        url: trendTag(newsBlock, 'ht:news_item_url'),
+        source: trendTag(newsBlock, 'ht:news_item_source')
+      })).find((item) => /^https?:\\\\/\\\\//i.test(item.url) && !/news\\\\.google\\\\.com|trends\\\\.google\\\\.com/i.test(item.url));
+      if (!news) continue;
+      const traffic = Number(String(trendTag(block, 'ht:approx_traffic') || '').replace(/[^\\\\d]/g, '')) || 0;
+      candidates.push({
+        source: news.source || 'Google Trends India',
+        type: 'rss',
+        category: 'राज्य',
+        rotationBucket: 'Viral & Trending India',
+        title: trendTopic,
+        trendTopic,
+        trendTopicKey,
+        link: news.url,
+        pubDate: entry.pubDate || entry.isoDate,
+        ageMinutes,
+        views: 0,
+        velocity: traffic,
+        snippet: 'Google Trends India topic: ' + trendTopic + '. Related report: ' + news.title + '.',
+        sourceImageUrl: null,
+        sourceImageUrls: []
+      });
+    }
+    const ranked = candidates.sort((a, b) => (b.velocity || 0) - (a.velocity || 0) || a.ageMinutes - b.ageMinutes);
+    console.info('[Google Trends India] fresh_topics=' + ranked.length + ' unpublished_topics=' + ranked.length + '.');
+    return ranked;
+  } catch (err) {
+    console.warn('[Google Trends India] unavailable; reason=' + (err?.name || 'Error') + '.');
+    return [];
+  }
+}
+
 export const ROTATION_BUCKETS = [
   'Entertainment & High-TRP',
   'Viral & Trending India',
