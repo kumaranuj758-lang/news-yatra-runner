@@ -1,15 +1,9 @@
 #!/usr/bin/env python3
-"""Blur likely source overlays before News Yatra adds its own Reel graphics.
-
-Uses Tesseract OCR boxes plus small, feathered corner zones for graphic logos.
-For video, OCR is sampled once per second while corner zones are blurred on
-every frame. Video audio is muxed back from the original with FFmpeg.
-"""
+"""Keep source subjects crisp while softening small edge text and corner logos."""
 import argparse
 import os
 import subprocess
 import sys
-import tempfile
 
 import cv2
 import numpy as np
@@ -29,41 +23,40 @@ def _ocr_boxes(frame):
         timeout=8,
     )
     boxes = []
-    for i, text in enumerate(data.get("text", [])):
-        text = str(text).strip()
+    for index, value in enumerate(data.get("text", [])):
         try:
-            confidence = float(data["conf"][i])
+            confidence = float(data["conf"][index])
         except (KeyError, TypeError, ValueError):
             continue
-        if confidence < 38 or len(text) < 2:
+        if confidence < 38 or len(str(value).strip()) < 2:
             continue
-        x = int(data["left"][i] / scale)
-        y = int(data["top"][i] / scale)
-        w = max(1, int(data["width"][i] / scale))
-        h = max(1, int(data["height"][i] / scale))
-        boxes.append((x, y, w, h))
+        x = int(data["left"][index] / scale)
+        y = int(data["top"][index] / scale)
+        w = max(1, int(data["width"][index] / scale))
+        h = max(1, int(data["height"][index] / scale))
+        if h > height * 0.15:
+            continue
+        # Keep the main subject area untouched; only clean small edge overlays.
+        edge_text = x <= width * 0.18 or x + w >= width * 0.82 or y <= height * 0.18 or y + h >= height * 0.82
+        if edge_text:
+            boxes.append((x, y, w, h))
     return boxes
 
 
 def _corner_boxes(width, height):
-    # Small fixed zones catch image logos and stylized marks that OCR misses.
-    zone_w = max(24, int(width * 0.12))
+    zone_w = max(24, int(width * 0.14))
     zone_h = max(20, int(height * 0.10))
-    ticker_h = max(32, int(height * 0.16))
     return [
         (0, 0, zone_w, zone_h),
         (width - zone_w, 0, zone_w, zone_h),
         (0, height - zone_h, zone_w, zone_h),
         (width - zone_w, height - zone_h, zone_w, zone_h),
-        (0, height - ticker_h, width, ticker_h),
     ]
 
 
-def _blur_regions(frame, boxes):
+def _blur_regions(frame, boxes, pad=6):
     height, width = frame.shape[:2]
-    pad = max(12, int(min(width, height) * 0.012))
     mask = np.zeros((height, width), dtype=np.uint8)
-    regions = []
     for x, y, w, h in boxes:
         left = max(0, x - pad)
         top = max(0, y - pad)
@@ -71,29 +64,18 @@ def _blur_regions(frame, boxes):
         bottom = min(height, y + h + pad)
         if right > left and bottom > top:
             cv2.rectangle(mask, (left, top), (right, bottom), 255, -1)
-            regions.append((left, top, right - left, bottom - top))
-    if not regions:
-        return frame, 0
-    radius = max(13, (min(width, height) // 32) | 1)
-    blurred = cv2.GaussianBlur(frame, (radius, radius), 0)
-    feather = max(3, int(min(width, height) * 0.008))
-    soft_mask = cv2.GaussianBlur(mask, (0, 0), feather).astype(np.float32) / 255.0
+    blurred = cv2.GaussianBlur(frame, (11, 11), 0)
+    soft_mask = cv2.GaussianBlur(mask, (0, 0), 5).astype(np.float32) / 255.0
     soft_mask = soft_mask[:, :, None]
-    result = (frame.astype(np.float32) * (1 - soft_mask) + blurred.astype(np.float32) * soft_mask).clip(0, 255).astype(np.uint8)
-    return result, len(regions)
+    return (frame.astype(np.float32) * (1 - soft_mask) + blurred.astype(np.float32) * soft_mask).clip(0, 255).astype(np.uint8)
 
 
 def clean_frame(frame, ocr=True):
-    boxes = _corner_boxes(frame.shape[1], frame.shape[0])
     detected = []
     if ocr:
         detected = _ocr_boxes(frame)
-        boxes.extend(detected)
-        lower_text = [b for b in detected if b[1] + b[3] >= frame.shape[0] * 0.72]
-        if len(lower_text) >= 3:
-            boxes.append((0, int(frame.shape[0] * 0.80), frame.shape[1], int(frame.shape[0] * 0.20)))
-    cleaned, count = _blur_regions(frame, boxes)
-    return cleaned, len(detected), count - 5
+    cleaned = _blur_regions(frame, _corner_boxes(frame.shape[1], frame.shape[0]) + detected)
+    return cleaned, len(detected)
 
 
 def clean_image(source, destination):
@@ -101,14 +83,14 @@ def clean_image(source, destination):
     if frame is None:
         raise RuntimeError("OpenCV could not decode the source image")
     try:
-        cleaned, detected, extras = clean_frame(frame, True)
-        print(f"[Media cleaner] Image: OCR boxes={detected}; corner zones=4; extra blurred regions={extras}.")
+        cleaned, detected = clean_frame(frame, True)
     except Exception as exc:
-        cleaned, detected, extras = clean_frame(frame, False)
-        print(f"[Media cleaner] WARNING: OCR failed for image ({exc}); applied feathered corner and ticker fallback.")
-    if not cv2.imwrite(destination, cleaned, [cv2.IMWRITE_JPEG_QUALITY, 94]):
+        cleaned, detected = clean_frame(frame, False)
+        print(f"[Media cleaner] WARNING: OCR failed ({exc}); applied corner-badge fallback only.")
+    if not cv2.imwrite(destination, cleaned, [cv2.IMWRITE_JPEG_QUALITY, 96]):
         raise RuntimeError("OpenCV could not write the cleaned image")
-    print(f"BLUR_APPLIED: detected_boxes={detected}, fallback_zones=ON, output_path={destination}")
+    print(f"[Media cleaner] Image: tight OCR boxes={detected}; corner badges=4; center subject preserved.")
+    print(f"BLUR_APPLIED: detected_boxes={detected}, fallback_zones=ON(corners-only), output_path={destination}")
     return 0
 
 
@@ -142,13 +124,8 @@ def clean_video(source, destination):
                     detected_total += len(latest_boxes)
                 except Exception as exc:
                     latest_boxes = []
-                    print(f"[Media cleaner] WARNING: OCR failed near video frame {frame_no} ({exc}); corner fallback remains active.")
-            boxes = _corner_boxes(width, height) + latest_boxes
-            lower_text = [b for b in latest_boxes if b[1] + b[3] >= height * 0.72]
-            if len(lower_text) >= 3:
-                boxes.append((0, int(height * 0.80), width, int(height * 0.20)))
-            cleaned, _ = _blur_regions(frame, boxes)
-            writer.write(cleaned)
+                    print(f"[Media cleaner] WARNING: OCR failed near frame {frame_no} ({exc}); corner badges remain active.")
+            writer.write(_blur_regions(frame, _corner_boxes(width, height) + latest_boxes))
             frame_no += 1
     finally:
         capture.release()
@@ -169,8 +146,8 @@ def clean_video(source, destination):
             os.remove(temp_video)
         except OSError:
             pass
-    print(f"[Media cleaner] Video: frames={frame_no}; sampled OCR boxes={detected_total}; feathered corner and ticker zones applied on every frame.")
-    print(f"BLUR_APPLIED: detected_boxes={detected_total}, fallback_zones=ON, output_path={destination}")
+    print(f"[Media cleaner] Video: frames={frame_no}; sampled OCR boxes={detected_total}; corner badges only.")
+    print(f"BLUR_APPLIED: detected_boxes={detected_total}, fallback_zones=ON(corners-only), output_path={destination}")
     return 0
 
 
