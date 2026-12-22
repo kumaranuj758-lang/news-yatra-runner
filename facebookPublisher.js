@@ -203,6 +203,74 @@ async function publishReel(pageId, accessToken, videoPath, article, caption) {
   return { type: 'reel', videoId, success: true, videoState: 'PUBLISHED' };
 }
 
+export async function publishToFacebookFeed(article, imageUrl, bloggerUrl) {
+  const pageId = process.env.FB_PAGE_ID;
+  const accessToken = process.env.FB_PAGE_ACCESS_TOKEN;
+  if (!pageId || !accessToken) throw new Error('[Facebook Feed] FB_PAGE_ID or FB_PAGE_ACCESS_TOKEN is not configured.');
+  const response = await fetch(imageUrl, {
+    headers: { 'User-Agent': USER_AGENT },
+    signal: AbortSignal.timeout(30000)
+  });
+  if (!response.ok) throw new Error(`[Facebook Feed] Image download failed HTTP ${response.status}.`);
+  const rawImage = Buffer.from(await response.arrayBuffer());
+  const cleanedImageBuffer = await cleanExternalImage(rawImage);
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'news-yatra-post-'));
+  const bannerPath = path.join(directory, 'post-banner.jpg');
+  try {
+    const bullets = (article.sections || [])
+      .map((section) => section.heading || section.body || '')
+      .filter(Boolean)
+      .slice(0, 3);
+    while (bullets.length < 2) bullets.push(article.lead || 'पूरी खबर और अहम अपडेट पढ़ें');
+    const clean = (value) => String(value || '').replace(/[&<>"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[char]));
+    const wrap = (value, limit, maxLines = 2) => {
+      const words = String(value || '').replace(/\s+/g, ' ').trim().split(' ');
+      const lines = [];
+      let line = '';
+      for (const word of words) {
+        const next = line ? `${line} ${word}` : word;
+        if ([...next].length <= limit || !line) line = next;
+        else { lines.push(line); line = word; if (lines.length >= maxLines - 1) break; }
+      }
+      if (line && lines.length < maxLines) lines.push(line);
+      return lines;
+    };
+    const headlineLines = wrap(article.headline, 28, 3);
+    const headlineSvg = headlineLines.map((line, i) => `<text x="58" y="${798 + i * 78}" font-family="Noto Sans Devanagari, sans-serif" font-size="58" font-weight="900" fill="#fff">${clean(line)}</text>`).join('');
+    const bulletSvg = bullets.map((bullet, i) => {
+      const line = wrap(bullet, 53, 1)[0] || '';
+      return `<text x="68" y="${1040 + i * 74}" font-family="Noto Sans Devanagari, sans-serif" font-size="30" font-weight="700" fill="#e5e7eb">• ${clean(line)}</text>`;
+    }).join('');
+    const category = clean(article.primaryCategory || article.category || 'देश');
+    const overlay = Buffer.from(`<svg width="1080" height="1350" xmlns="http://www.w3.org/2000/svg">
+      <defs><linearGradient id="panel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#111827" stop-opacity=".74"/><stop offset="1" stop-color="#070b14"/></linearGradient></defs>
+      <rect x="0" y="645" width="1080" height="705" fill="url(#panel)"/>
+      <rect x="52" y="52" width="270" height="62" rx="14" fill="#be123c"/>
+      <text x="187" y="93" text-anchor="middle" font-family="Arial" font-size="27" font-weight="900" fill="#fff">NEWS YATRA</text>
+      <text x="58" y="725" font-family="Noto Sans Devanagari, sans-serif" font-size="27" font-weight="800" fill="#fda4af">${category}</text>
+      ${headlineSvg}${bulletSvg}
+      <text x="58" y="1310" font-family="Arial" font-size="21" font-weight="700" fill="#cbd5e1">newsyatraofficial.blogspot.com</text>
+    </svg>`);
+    await sharp(cleanedImageBuffer, { failOn: 'none' })
+      .rotate().resize(1080, 1350, { fit: 'cover', position: 'attention' })
+      .composite([{ input: overlay }]).jpeg({ quality: 90, mozjpeg: true }).toFile(bannerPath);
+    console.log(`[Facebook Feed] Banner generated: 1080x1350, ${bannerPath}`);
+    const bannerBuffer = await readFile(bannerPath);
+    const caption = [article.headline, article.lead, bloggerUrl ? `पूरी खबर पढ़ें: ${bloggerUrl}` : '']
+      .filter(Boolean).join('\\n\\n').split(/\\s+/).slice(0, 70).join(' ');
+    const form = new FormData();
+    form.append('source', new Blob([bannerBuffer], { type: 'image/jpeg' }), 'post-banner.jpg');
+    form.append('caption', caption);
+    form.append('access_token', accessToken);
+    const postResponse = await fetch(`https://graph.facebook.com/${GRAPH_API_VERSION}/${pageId}/photos`, { method: 'POST', body: form });
+    const result = await readApiJson(postResponse, 'feed banner publish', accessToken);
+    if (!result.id && !result.post_id) throw new Error('[Facebook Feed] Banner upload returned no post ID.');
+    return { type: 'feed-post', id: result.post_id || result.id };
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
 export async function publishToFacebook(article, imageUrl, bloggerUrl) {
   const pageId = process.env.FB_PAGE_ID;
   const accessToken = process.env.FB_PAGE_ACCESS_TOKEN;
