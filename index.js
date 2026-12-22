@@ -47,6 +47,28 @@ function belongsToPublishMode(link, mode) {
   return hash % 2 === (mode === 'post' ? 0 : 1);
 }
 
+const SOURCE_TITLE_STOPWORDS = new Set([
+  'और', 'या', 'का', 'की', 'के', 'में', 'से', 'पर', 'को', 'है', 'हैं', 'था', 'थी', 'थे',
+  'यह', 'वह', 'इस', 'उस', 'अब', 'भी', 'तो', 'ने', 'एक', 'क्या', 'क्यों', 'कैसे', 'कब',
+  'बड़ा', 'बड़ी', 'बड़े', 'जानें', 'जानिए', 'देखें', 'बारे', 'लिए', 'साथ', 'बाद', 'पहले',
+  'ताज़ा', 'खबर', 'ख़बर', 'खबरें', 'ख़बरें', 'अपडेट'
+]);
+
+function sourceHeadlineCheck(sourceTitle, article) {
+  const source = String(sourceTitle || '').normalize('NFKC').toLocaleLowerCase('hi-IN');
+  // Cross-script transliteration is not reliably comparable; enforce anchors on Hindi source titles.
+  if (!/[\\u0900-\\u097f]/u.test(source)) return { ok: true, shared: [] };
+  const tokens = (value) => new Set(
+    String(value || '').normalize('NFKC').toLocaleLowerCase('hi-IN')
+      .replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim().split(/\\s+/u)
+      .filter((word) => word.length >= 3 && !SOURCE_TITLE_STOPWORDS.has(word))
+  );
+  const sourceTokens = tokens(source);
+  const articleTokens = tokens([article?.headline, article?.lead, article?.shortSummary].filter(Boolean).join(' '));
+  const shared = [...sourceTokens].filter((word) => articleTokens.has(word));
+  return { ok: sourceTokens.size < 2 || shared.length > 0, shared };
+}
+
 async function main() {
   const authOnly = process.argv.includes('--auth-only');
   console.log(`[${new Date().toLocaleString()}] Starting Hindi Viral News Portal...`);
@@ -143,6 +165,13 @@ async function main() {
         continue;
       }
       const article = await generateHindiArticle(item, verifiedFacts);
+      if (!article.skip) {
+        const bindingCheck = sourceHeadlineCheck(item.title, article);
+        if (!bindingCheck.ok) {
+          console.warn(`[Skipped - Source/title mismatch] RSS title and generated article do not share a Hindi topic anchor; source=\"${String(item.title || '').replace(/\\s+/g, ' ').trim()}\" generated=\"${String(article.headline || '').replace(/\\s+/g, ' ').trim()}\".`);
+          continue;
+        }
+      }
       if (article.skip) {
         console.log(`[Skipped - AdSense Policy] "${item.title}" (${article.reason})`);
         continue;
@@ -252,13 +281,16 @@ async function main() {
       }
       modeLog.push({
         link: item.link,
-        trendTopicKey: item.trendTopicKey || null,
+        sourceUrl: item.link,
+        sourceTitle: item.title || null,
         title: article.headline,
+        verifiedImageUrl: articleSourceImageUrl,
+        publishedImageUrl: imageUrl,
+        trendTopicKey: item.trendTopicKey || null,
         rotationBucket: itemBucket,
         postUrl: post.url,
         publishMode,
-        publishedAt: new Date().toISOString(),
-        trendTopicKey: item.trendTopicKey || undefined
+        publishedAt: new Date().toISOString()
       });
       saveModeLog(publishMode, modeLog);
       publishedCount += 1;
