@@ -411,8 +411,9 @@ async function downloadValidImageBuffer(url, ua = BROWSER_UA, metaTitle = '', re
       }
 
       const meta = await sharp(buf).metadata().catch(() => null);
-      if (!meta?.width || !meta?.height || meta.width < 600 || meta.height < 600) {
-        console.info(`[Thumbnail][Image] download=rejected host=${host} reason=below-600px size=${meta?.width || 0}x${meta?.height || 0}.`);
+      const aspectRatio = meta?.width && meta?.height ? meta.width / meta.height : 0;
+      if (!meta?.width || !meta?.height || meta.width < 600 || meta.height < 330 || aspectRatio > 2.6 || aspectRatio < 0.4) {
+        console.info(`[Thumbnail][Image] download=rejected host=${host} reason=invalid-editorial-dimensions size=${meta?.width || 0}x${meta?.height || 0} aspect=${aspectRatio.toFixed(2)}.`);
         return null;
       }
       console.info(`[Thumbnail][Image] download=ok host=${host} size=${meta.width}x${meta.height}.`);
@@ -439,38 +440,73 @@ async function extractArticleImages(articleUrl) {
     const res = await fetch(articleUrl, {
       headers: {
         'User-Agent': BROWSER_UA,
-        Accept: 'text/html,application/xhtml+xml,image/webp,*/*',
-        Referer: 'https://news.google.com/'
+        Accept: 'text/html,application/xhtml+xml,application/ld+json,image/webp,*/*;q=0.8',
+        Referer: 'https://news.google.com/',
+        'Accept-Language': 'hi-IN,hi;q=0.9,en-US;q=0.8,en;q=0.7'
       },
       redirect: 'follow',
-      signal: AbortSignal.timeout(9000)
+      signal: AbortSignal.timeout(15000)
     });
-    if (!res.ok) return [];
+    if (!res.ok) {
+      console.info(`[Thumbnail][Source] article_html_status=${res.status} host=${safeImageHost(res.url || articleUrl)}.`);
+      return [];
+    }
     const html = await res.text();
-    const found = [];
     const pageUrl = res.url || articleUrl;
-
-    const metaMatches = [
-      ...html.matchAll(/<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image|og:image:url)["'][^>]+content=["']([^"']+)["']/gi),
-      ...html.matchAll(/<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:image|twitter:image|og:image:url)["']/gi)
-    ];
-    for (const m of metaMatches) {
-      const normalized = normalizeImageUrl(m[1], pageUrl);
-      if (normalized) found.push(normalized);
+    const priorities = [[], [], [], []];
+    const parseAttributes = (tag) => {
+      const attrs = Object.create(null);
+      for (const match of tag.matchAll(/([:\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)) {
+        attrs[match[1].toLowerCase()] = match[2] ?? match[3] ?? match[4] ?? '';
+      }
+      return attrs;
+    };
+    for (const match of html.matchAll(/<meta\b[^>]*>/gi)) {
+      const attrs = parseAttributes(match[0]);
+      const key = String(attrs.property || attrs.name || '').toLowerCase();
+      const value = attrs.content;
+      if (!value) continue;
+      if (key === 'og:image' || key === 'og:image:url') priorities[0].push(value);
+      else if (key === 'og:image:secure_url') priorities[1].push(value);
+      else if (key === 'twitter:image' || key === 'twitter:image:src') priorities[2].push(value);
+    }
+    for (const match of html.matchAll(/<link\b[^>]*>/gi)) {
+      const attrs = parseAttributes(match[0]);
+      if (String(attrs.rel || '').toLowerCase().split(/\s+/).includes('image_src') && attrs.href) {
+        priorities[2].push(attrs.href);
+      }
     }
 
-    const ldMatch = html.match(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/i);
-    if (ldMatch?.[1]) {
-      const ldImg = ldMatch[1].match(/"image"\s*:\s*(?:\[\s*)?"(https?:\/\/[^"]+)"/i);
-      if (ldImg?.[1]) found.push(ldImg[1]);
+    const collectNewsArticleImages = (node) => {
+      if (!node) return;
+      if (Array.isArray(node)) {
+        node.forEach(collectNewsArticleImages);
+        return;
+      }
+      if (typeof node !== 'object') return;
+      const types = Array.isArray(node['@type']) ? node['@type'] : [node['@type']];
+      if (types.some((type) => /newsarticle|article/i.test(String(type || '')))) {
+        const images = Array.isArray(node.image) ? node.image : [node.image];
+        for (const image of images) {
+          const value = typeof image === 'string' ? image : image?.url || image?.contentUrl;
+          if (value) priorities[3].push(value);
+        }
+      }
+      Object.values(node).forEach((value) => {
+        if (value && typeof value === 'object') collectNewsArticleImages(value);
+      });
+    };
+    for (const match of html.matchAll(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+      try { collectNewsArticleImages(JSON.parse(match[1].trim())); } catch { /* ignore malformed page JSON-LD */ }
     }
 
-    const artMatch = html.match(/<article[\s\S]*?<\/article>/i);
-    const scope = artMatch ? artMatch[0] : html;
-    found.push(...extractImageSourceCandidates(scope, pageUrl));
-
-    return Array.from(new Set(found)).filter((u) => !isBlockedImageUrl(u) && !BAD_IMG_URL.test(u));
-  } catch {
+    const candidates = [];
+    for (const group of priorities) candidates.push(...group);
+    candidates.push(...extractImageSourceCandidates(html, pageUrl));
+    return Array.from(new Set(candidates.map((value) => normalizeImageUrl(value, pageUrl)).filter(Boolean)))
+      .filter((url) => !isBlockedImageUrl(url) && !BAD_IMG_URL.test(url));
+  } catch (error) {
+    console.info(`[Thumbnail][Source] article_html_fetch_failed host=${safeImageHost(articleUrl)} reason=${error?.name || 'Error'}.`);
     return [];
   }
 }
@@ -546,7 +582,8 @@ async function searchWikimediaCommons(query, maxPerQuery = 15) {
       if (!['image/jpeg', 'image/png', 'image/webp'].includes(mime)) continue;
        if (isBlockedImageUrl(info.thumburl || info.url) || /(svg|map|diagram|chart|logo|icon|flag|emblem|coat_of_arms|signature|seal|meme|quote|reaction|funny|joke|comic|cartoon|gif)/.test(titleLow) || NEGATIVE_BLOCKLIST.test(titleLow)) continue;
        if (info.size && info.size < 20000) continue;
-       if ((info.width && info.width < 600) || (info.height && info.height < 600)) continue;
+       const aspectRatio = info.width && info.height ? info.width / info.height : 0;
+        if ((info.width && info.width < 600) || (info.height && info.height < 330) || (aspectRatio && (aspectRatio > 2.6 || aspectRatio < 0.4))) continue;
        const candidateUrl = normalizeImageUrl(info.thumburl || info.url, 'https://commons.wikimedia.org/');
        if (candidateUrl) results.push({ url: candidateUrl, title: p.title });
     }
@@ -714,7 +751,7 @@ Return valid JSON: {"queries": ["3 specific English Wikimedia Commons photo quer
 }
 
 export async function fetchContextMatchedRealPhoto(
-  { sourceUrl = '', sourceImageUrl = '', title, summary = '', category = '', verifiedWikipediaEntity = '', imageSearchQueries = [], feedbackHint = '', visualPlan: suppliedPlan = null },
+  { sourceUrl = '', sourceImageUrl = '', sourceImageUrls = [], requireArticleImage = false, title, summary = '', category = '', verifiedWikipediaEntity = '', imageSearchQueries = [], feedbackHint = '', visualPlan: suppliedPlan = null },
   registry = null
 ) {
   const plan = normalizeVisualPlan(suppliedPlan || await planThumbnailVisual({ title, summary, category }), { title, category });
@@ -780,6 +817,7 @@ export async function fetchContextMatchedRealPhoto(
 
   // Prefer the article's own RSS/OG/press image before searching for replacement imagery.
   const articleImages = [];
+  articleImages.push(...(Array.isArray(sourceImageUrls) ? sourceImageUrls : []));
   if (sourceImageUrl) articleImages.push(sourceImageUrl);
   if (sourceUrl) articleImages.push(...await extractArticleImages(sourceUrl));
   console.info(`[Thumbnail][Source] article_image_candidates=${new Set(articleImages).size}.`);
@@ -797,6 +835,10 @@ export async function fetchContextMatchedRealPhoto(
       await tryImage(hit.url, 'Google News search image', plan.subjects[photos.length] || plan.subjects[0] || '');
       if (photos.length >= targetCount || visionChecks >= maxVisionChecks || sourceVisionChecks >= maxSourceVisionChecks) break;
     }
+  }
+  if (requireArticleImage && !photos.some((photo) => photo.label === 'Article OG/RSS image')) {
+    console.warn('[Thumbnail] SKIPPED_NO_ARTICLE_IMAGE: no validated RSS/HTML image belonged to this exact article.');
+    return { url: null, tier: 'No verified article image', visualPlan: plan, sourceUrls: [], articleSourceUrls: [] };
   }
 
   // Keep the IND/SL case anchored to named entities from the headline and summary.
