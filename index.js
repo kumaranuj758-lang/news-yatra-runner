@@ -57,10 +57,10 @@ const SOURCE_TITLE_STOPWORDS = new Set([
 function sourceHeadlineCheck(sourceTitle, article) {
   const source = String(sourceTitle || '').normalize('NFKC').toLocaleLowerCase('hi-IN');
   // Cross-script transliteration is not reliably comparable; enforce anchors on Hindi source titles.
-  if (!/[\\u0900-\\u097f]/u.test(source)) return { ok: true, shared: [] };
+  if (!/[\u0900-\u097f]/u.test(source)) return { ok: true, shared: [] };
   const tokens = (value) => new Set(
     String(value || '').normalize('NFKC').toLocaleLowerCase('hi-IN')
-      .replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim().split(/\\s+/u)
+      .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(/\s+/u)
       .filter((word) => word.length >= 3 && !SOURCE_TITLE_STOPWORDS.has(word))
   );
   const sourceTokens = tokens(source);
