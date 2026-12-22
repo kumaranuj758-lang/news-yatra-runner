@@ -101,12 +101,13 @@ async function main(){
  else {items=await candidates();if(!items.some(x=>!used.has(x.link))){const fallback=evergreenCandidates(log);if(fallback.length){console.log('EVERGREEN_FALLBACK='+kind+' | TOPIC='+fallback.find(x=>!used.has(x.link))?.title);items=fallback;}}}
  const item=items.find(x=>!used.has(x.link));
  if(!item){console.log('SKIPPED_STALE_FEED: no unseen RSS or evergreen item within 48 hours');return}
+ if(kind!=='kahani'&&item.creator!=='News Yatra Evergreen Editorial'){const sourceText=clean(item.content||item.contentSnippet||item.description||'');if(sourceText.length<30||sourceText.toLowerCase()===clean(item.title).toLowerCase()){console.log('SKIPPED_NO_VERIFIED_SOURCE | category='+def.label+' | title='+clean(item.title));return;}}
  let title=clean(item.title);
  if(kind==='kahani') title=kahaniHindiTitle(location,genre);
  if(location)console.log('KAHANI_LOCATION='+location.state+' / '+location.city+' / '+location.area+' | GENRE='+genre);
  const article=storyArticle(item,location,genre);article.headline=title;article.primaryCategory=def.label;
  if(kind==='kahani'){article.lead='यह पूरी तरह काल्पनिक कहानी है, जो '+location.city+' के '+location.area+' जैसे परिवेश से प्रेरित है।';article.shortSummary=article.lead;article.sections=[{heading:'एक नई शुरुआत',body:article.lead},{heading:'रिश्तों की परीक्षा',body:'दिन बदलते गए और हर पात्र को एक कठिन फैसला लेना पड़ा। छोटे संवादों और रोजमर्रा की घटनाओं ने कहानी को आगे बढ़ाया।'},{heading:'रहस्य गहराया',body:'एक अनपेक्षित संकेत ने सबकी सोच बदल दी। परिवार ने धैर्य से सच्चाई समझने की कोशिश की।'},{heading:'आखिरी मोड़',body:'अंत में भरोसे और साहस ने मुश्किल का रास्ता खोला। कहानी के सभी पात्र काल्पनिक हैं।'}];}
- let generated;try{generated=await generateArticle(item,location,genre,title);}catch(e){if(kind!=='kahani'&&item.creator!=='News Yatra Evergreen Editorial')throw e;const reason=generationFailureReason(e);console.warn('[Text generation] deterministic editorial fallback reason='+reason+' | category='+def.label);generated=kind==='kahani'?fallbackKahani(location,genre,title):fallbackEvergreen(item,title);}
+let generated;if(item.creator==='News Yatra Evergreen Editorial'){generated=fallbackEvergreen(item,title);console.log('[Evergreen editorial] deterministic non-news guide; no unsupported product facts added.');}else{try{generated=await generateArticle(item,location,genre,title);}catch(e){if(kind!=='kahani')throw e;const reason=generationFailureReason(e);console.warn('[Text generation] deterministic editorial fallback reason='+reason+' | category='+def.label);generated=fallbackKahani(location,genre,title);}}
  title=cleanTitle(kind==='kahani'?title:(generated.headline||title));
  article.headline=title;article.lead=clean(generated.lead||article.lead);article.shortSummary=clean(generated.shortSummary||article.lead);
  console.log('SELECTED_CATEGORY='+def.label+' | SELECTED_AGE_MINUTES='+item.ageMinutes+' | SELECTED_TITLE='+title);
