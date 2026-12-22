@@ -437,6 +437,11 @@ async function downloadValidImageBuffer(url, ua = BROWSER_UA, metaTitle = '', re
 async function extractArticleImages(articleUrl) {
   if (!articleUrl) return [];
   try {
+    const host = new URL(articleUrl).hostname.toLowerCase();
+    if (host === 'news.google.com' || host.endsWith('.news.google.com')) {
+      console.info('[Thumbnail][Source] article_html_skipped reason=Google News redirect; direct publisher RSS is required.');
+      return [];
+    }
     const res = await fetch(articleUrl, {
       headers: {
         'User-Agent': BROWSER_UA,
@@ -815,12 +820,13 @@ export async function fetchContextMatchedRealPhoto(
     console.info(`[Thumbnail][Candidate] accepted source=${label} host=${host} vision=${verdict.reason}.`);
   };
 
-  // Prefer the article's own RSS/OG/press image before searching for replacement imagery.
+  // Prefer direct image URLs carried by the publisher RSS item. Fetch article HTML only when RSS has no image.
   const articleImages = [];
   articleImages.push(...(Array.isArray(sourceImageUrls) ? sourceImageUrls : []));
   if (sourceImageUrl) articleImages.push(sourceImageUrl);
-  if (sourceUrl) articleImages.push(...await extractArticleImages(sourceUrl));
-  console.info(`[Thumbnail][Source] article_image_candidates=${new Set(articleImages).size}.`);
+  const uniqueRssImages = Array.from(new Set(articleImages.filter(Boolean)));
+  if (!uniqueRssImages.length && sourceUrl) articleImages.push(...await extractArticleImages(sourceUrl));
+  console.info(`[Thumbnail][Source] article_image_candidates=${new Set(articleImages).size} rss_candidates=${uniqueRssImages.length}.`);
   for (const url of Array.from(new Set(articleImages))) {
     if (sourceVisionChecks >= maxSourceVisionChecks) break;
     const query = plan.subjects[photos.length] || plan.subjects[0] || '';
@@ -829,7 +835,7 @@ export async function fetchContextMatchedRealPhoto(
   }
 
   // Google News RSS publisher links are a second source-article image path, before image search.
-  if (photos.length < targetCount && visionChecks < maxVisionChecks) {
+  if (!requireArticleImage && photos.length < targetCount && visionChecks < maxVisionChecks) {
     for (const hit of await searchGoogleNewsArticleImages(title)) {
       if (sourceVisionChecks >= maxSourceVisionChecks) break;
       await tryImage(hit.url, 'Google News search image', plan.subjects[photos.length] || plan.subjects[0] || '');
