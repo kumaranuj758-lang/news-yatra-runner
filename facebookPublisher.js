@@ -242,7 +242,7 @@ export async function publishToFacebookFeed(article, imageUrl, bloggerUrl) {
       return `<text x="68" y="${1040 + i * 74}" font-family="Noto Sans Devanagari, sans-serif" font-size="30" font-weight="700" fill="#e5e7eb">• ${clean(line)}</text>`;
     }).join('');
     const category = clean(article.primaryCategory || article.category || 'देश');
-    const categoryTag = String(article.primaryCategory || article.category || 'IndiaNews').replace(/[^\\p{L}\\p{N}_]+/gu, '') || 'IndiaNews';
+    const categoryTag = String(article.primaryCategory || article.category || 'IndiaNews').replace(/[^A-Za-z0-9\\u0900-\\u097F_]+/g, '') || 'IndiaNews';
     const overlay = Buffer.from(`<svg width="1080" height="1350" xmlns="http://www.w3.org/2000/svg">
       <defs><linearGradient id="panel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#111827" stop-opacity=".74"/><stop offset="1" stop-color="#070b14"/></linearGradient></defs>
       <rect x="0" y="645" width="1080" height="705" fill="url(#panel)"/>
