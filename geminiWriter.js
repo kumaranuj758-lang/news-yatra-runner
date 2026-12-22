@@ -114,8 +114,8 @@ export async function generateHindiArticle(newsItem, factsText) {
 
 मुख्य शीर्षक (Source): ${newsItem.title}
 स्रोत: ${newsItem.source}
-एकत्रित तथ्य (Google News से):
-${factsText || 'मुख्य शीर्षक के आधार पर संबंधित पृष्ठभूमि और आम लोगों पर पड़ने वाले प्रभाव का विश्लेषण करें।'}
+एकत्रित सत्यापित तथ्य (RSS स्रोतों से):
+${factsText}\n\nGrounding lock: Write STRICTLY using ONLY facts explicitly present in the provided source text. Do NOT invent or assume dates, deaths, songs, films, awards, prices, or biographical details not stated in the source. If a detail is missing from the source, omit it.
 
 ### सख्त AdSense पॉलिसी फ़िल्टर (सबसे ज़रूरी):
 अगर यह खबर खून-खराबा, हिंसा (violence), आत्महत्या (suicide), अश्लील/एडल्ट कंटेंट, फर्जी मेडिकल दावे, या किसी धर्म/जाति के खिलाफ भड़काऊ विषय से जुड़ी है, तो लेख न लिखें और केवल यह JSON लौटाएं:
