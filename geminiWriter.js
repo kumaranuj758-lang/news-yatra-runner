@@ -94,6 +94,21 @@ function parseModelJson(text) {
   }
 }
 
+function cleanHindiTitle(value = '') {
+  return String(value || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/(\p{L}[\p{L}\p{M}]*)(\s+\1)+/giu, '$1').trim();
+}
+
+function publicArticleIsHindi(article = {}) {
+  const text = [
+    article.headline, article.shortSummary, article.lead, article.ending,
+    ...(article.keyTakeaways || []),
+    ...(article.sections || []).flatMap((section) => [section.heading, section.body]),
+    ...(article.faqs || []).flatMap((faq) => [faq.q, faq.a])
+  ].filter(Boolean).join(' ').replace(/https?:\/\/\S+/gi, '').replace(/<[^>]*>/g, ' ');
+  return Boolean(cleanHindiTitle(article.headline)) && !/[A-Za-z]/.test(text);
+}
+
 export async function generateHindiArticle(newsItem, factsText) {
   const prompt = `आप दैनिक भास्कर और नवभारत टाइम्स के एक अनुभवी, सीनियर हिंदी पत्रकार हैं। नीचे दी गई खबर और तथ्यों के आधार पर 600 से 800 शब्दों का एक 100% ओरिजिनल, मानव-लिखित (human-style) और Google AdSense के नियमों के पूरी तरह अनुकूल हिंदी समाचार लेख लिखें।
 
@@ -108,6 +123,7 @@ ${factsText || 'मुख्य शीर्षक के आधार पर �
 
 ### लेखन शैली (Human Journalist Tone):
 - सीधी, बोल-चाल की सहज हिंदी का उपयोग करें। छोटे और बड़े वाक्यों का प्राकृतिक मिश्रण रखें।
+- शीर्षक, सारांश, पूरा लेख, सब-हेडिंग और सवाल-जवाब केवल देवनागरी में लिखें। अंग्रेजी/लैटिन शब्दों का हिंदी में स्वाभाविक अनुवाद या लिप्यंतरण करें।
 - इन रोबोटिक/AI शब्दों का इस्तेमाल बिल्कुल न करें: "निष्कर्षतः", "महत्वपूर्ण भूमिका", "आइए जानते हैं", "इस लेख में हम बात करेंगे", "संक्षेप में", "यह ध्यान देने योग्य है"।
 - हेडलाइन सीधी और दमदार हो (बिना "चौंक जाएंगे" जैसे सस्ते क्लिकबेट के)।
 - अगर खबर Bigg Boss, Bollywood, OTT या Reality TV से जुड़ी हो, तो शीर्षक छोटा, punchy, curiosity-driven और Reel-friendly रखें; शो/कलाकार और खबर का असली मोड़ साफ लिखें, कोई अपुष्ट दावा या भ्रामक सनसनी न जोड़ें।
@@ -181,12 +197,13 @@ ${factsText || 'मुख्य शीर्षक के आधार पर �
         if (res.ok) {
           const cand = await res.json();
           const rawCandidateText = cand?.candidates?.[0]?.content?.parts?.map((part) => part.text || '').join('\n').trim();
-          if (rawCandidateText && parseModelJson(rawCandidateText)) {
+          const parsedCandidate = rawCandidateText ? parseModelJson(rawCandidateText) : null;
+          if (parsedCandidate && (parsedCandidate.skip || publicArticleIsHindi(parsedCandidate))) {
             data = cand;
             console.log(`[AI_ROUTER] OK via key#${ki + 1} / ${model}`);
             break;
           }
-          console.warn(`[AI_ROUTER_FAILOVER] key#${ki + 1} / ${model} -> invalid JSON response`);
+          console.warn(`[AI_ROUTER_FAILOVER] key#${ki + 1} / ${model} -> ${parsedCandidate ? 'non-Devanagari public text' : 'invalid JSON response'}`);
           continue;
         }
         lastErr = `Gemini API error (${res.status}) on key#${ki + 1} / ${model}: ${await res.text()}`;
@@ -249,7 +266,7 @@ ${factsText || 'मुख्य शीर्षक के आधार पर �
 
   return {
     skip: false,
-    headline: parsed.headline || newsItem.title,
+    headline: cleanHindiTitle(parsed.headline),
     shortSummary: parsed.shortSummary || parsed.lead || '',
     lead: parsed.lead || '',
     keyTakeaways: Array.isArray(parsed.keyTakeaways) ? parsed.keyTakeaways : [],
