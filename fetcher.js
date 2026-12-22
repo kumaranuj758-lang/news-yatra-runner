@@ -6,9 +6,10 @@ const parser = new Parser({
   customFields: {
     item: [
       ['media:group', 'mediaGroup'],
-      ['media:content', 'mediaContent'],
-      ['media:thumbnail', 'mediaThumbnail'],
-      ['enclosure', 'enclosure'],
+      ['media:content', 'mediaContent', { keepArray: true }],
+      ['media:thumbnail', 'mediaThumbnail', { keepArray: true }],
+      ['enclosure', 'rssEnclosure', { keepArray: true }],
+      ['content:encoded', 'contentEncoded'],
       ['yt:videoId', 'videoId']
     ]
   }
@@ -25,11 +26,14 @@ function extractRssImageCandidates(entry) {
   };
   addMedia(entry.mediaContent);
   addMedia(entry.mediaThumbnail);
-  if (entry.enclosure?.url && /^(?:image\/|)$/i.test(entry.enclosure.type || '') || entry.enclosure?.url && /\.(?:jpe?g|png|webp)(?:[?#]|$)/i.test(entry.enclosure.url)) {
-    candidates.push(entry.enclosure.url);
+  const enclosures = entry.rssEnclosure || entry.enclosure || [];
+  for (const enclosure of (Array.isArray(enclosures) ? enclosures : [enclosures])) {
+    const url = enclosure?.url || enclosure?.$?.url;
+    const type = enclosure?.type || enclosure?.$?.type || '';
+    if (url && (/^image\//i.test(type) || /\.(?:jpe?g|png|webp)(?:[?#]|$)/i.test(url))) candidates.push(url);
   }
   const pageUrl = entry.link || CONFIG.GOOGLE_NEWS_RSS;
-  for (const html of [entry.description, entry.content, entry['content:encoded'], entry.summary, entry.contentSnippet]) {
+  for (const html of [entry.description, entry.contentEncoded, entry.content, entry['content:encoded'], entry.summary, entry.contentSnippet]) {
     if (!html) continue;
     candidates.push(...extractImageSourceCandidates(String(html), pageUrl));
   }
