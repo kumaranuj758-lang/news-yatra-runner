@@ -1,8 +1,12 @@
 import sharp from 'sharp';
 import crypto from 'crypto';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { CONFIG } from './config.js';
 import { loadUsedImageRegistry, isImageDuplicate, recordUsedImage } from './imageDeduplicator.js';
-import { extractImageSourceCandidates, normalizeImageUrl } from './imageUrlUtils.js';
+import { normalizeImageUrl } from './imageUrlUtils.js';
 
 const BOT_UA = 'NewsYatraBot/1.0 (https://newsyatraofficial.blogspot.com; contact: kumaranuj758@gmail.com)';
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
@@ -351,6 +355,31 @@ async function toOptimizedDataUri(buf) {
   return `data:image/jpeg;base64,${out.toString('base64')}`;
 }
 
+async function rejectTextHeavyImage(buf, host) {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'news-yatra-image-check-'));
+  const imagePath = path.join(directory, 'candidate-image.jpg');
+  try {
+    await writeFile(imagePath, buf);
+    const result = spawnSync('python3', ['scripts/blur_overlays.py', 'inspect', '--input', imagePath], {
+      encoding: 'utf8',
+      timeout: 15000,
+      maxBuffer: 1024 * 1024
+    });
+    const statusLine = String(result.stdout || '').split(/\\r?\\n/).find((line) => line.startsWith('TEXT_HEAVY_CHECK:')) || '';
+    if (statusLine) console.info(`[Thumbnail][OCR] host=${host} ${statusLine}`);
+    if (result.error || result.status === 1 || result.status === null) {
+      console.warn(`[Thumbnail][OCR] candidate rejected host=${host} reason=text-check-unavailable.`);
+      return true;
+    }
+    return result.status === 2;
+  } catch (error) {
+    console.warn(`[Thumbnail][OCR] candidate rejected host=${host} reason=text-check-${error?.name || 'Error'}.`);
+    return true;
+  } finally {
+    await rm(directory, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 async function downloadValidImageBuffer(url, ua = BROWSER_UA, metaTitle = '', registry = null) {
   url = normalizeImageUrl(url);
   const host = safeImageHost(url);
@@ -416,6 +445,10 @@ async function downloadValidImageBuffer(url, ua = BROWSER_UA, metaTitle = '', re
         console.info(`[Thumbnail][Image] download=rejected host=${host} reason=invalid-editorial-dimensions size=${meta?.width || 0}x${meta?.height || 0} aspect=${aspectRatio.toFixed(2)}.`);
         return null;
       }
+      if (await rejectTextHeavyImage(buf, host)) {
+        console.info(`[Thumbnail][Image] download=rejected host=${host} reason=text-heavy-promotional-thumbnail.`);
+        return null;
+      }
       console.info(`[Thumbnail][Image] download=ok host=${host} size=${meta.width}x${meta.height}.`);
       return { buf, mime: detectMime(buf) };
     } catch (error) {
@@ -432,7 +465,7 @@ async function downloadValidImageBuffer(url, ua = BROWSER_UA, metaTitle = '', re
 }
 
 /**
- * Layer 1 Helper: Extract og:image, twitter:image, JSON-LD image, or largest <article> img.
+ * Layer 1 Helper: Extract only canonical metadata and NewsArticle JSON-LD images.
  */
 async function extractArticleImages(articleUrl) {
   if (!articleUrl) return [];
@@ -507,7 +540,6 @@ async function extractArticleImages(articleUrl) {
 
     const candidates = [];
     for (const group of priorities) candidates.push(...group);
-    candidates.push(...extractImageSourceCandidates(html, pageUrl));
     return Array.from(new Set(candidates.map((value) => normalizeImageUrl(value, pageUrl)).filter(Boolean)))
       .filter((url) => !isBlockedImageUrl(url) && !BAD_IMG_URL.test(url));
   } catch (error) {
