@@ -242,6 +242,7 @@ export async function publishToFacebookFeed(article, imageUrl, bloggerUrl) {
       return `<text x="68" y="${1040 + i * 74}" font-family="Noto Sans Devanagari, sans-serif" font-size="30" font-weight="700" fill="#e5e7eb">• ${clean(line)}</text>`;
     }).join('');
     const category = clean(article.primaryCategory || article.category || 'देश');
+    const categoryTag = String(article.primaryCategory || article.category || 'IndiaNews').replace(/[^\\p{L}\\p{N}_]+/gu, '') || 'IndiaNews';
     const overlay = Buffer.from(`<svg width="1080" height="1350" xmlns="http://www.w3.org/2000/svg">
       <defs><linearGradient id="panel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#111827" stop-opacity=".74"/><stop offset="1" stop-color="#070b14"/></linearGradient></defs>
       <rect x="0" y="645" width="1080" height="705" fill="url(#panel)"/>
@@ -249,6 +250,7 @@ export async function publishToFacebookFeed(article, imageUrl, bloggerUrl) {
       <text x="187" y="93" text-anchor="middle" font-family="Arial" font-size="27" font-weight="900" fill="#fff">NEWS YATRA</text>
       <text x="58" y="725" font-family="Noto Sans Devanagari, sans-serif" font-size="27" font-weight="800" fill="#fda4af">${category}</text>
       ${headlineSvg}${bulletSvg}
+      <text x="58" y="1262" font-family="Arial" font-size="24" font-weight="800" fill="#fda4af">#NewsYatra #${clean(categoryTag)} #HindiNews</text>
       <text x="58" y="1310" font-family="Arial" font-size="21" font-weight="700" fill="#cbd5e1">newsyatraofficial.blogspot.com</text>
     </svg>`);
     await sharp(cleanedImageBuffer, { failOn: 'none' })
@@ -259,6 +261,7 @@ export async function publishToFacebookFeed(article, imageUrl, bloggerUrl) {
     const caption = [
       article.headline,
       article.lead ? String(article.lead).split(/\s+/).slice(0, 35).join(' ') : '',
+      `#NewsYatra #${categoryTag} #HindiNews`,
       bloggerUrl ? `पूरी खबर पढ़ें: ${bloggerUrl}` : ''
     ].filter(Boolean).join('\n\n');
     const form = new FormData();
