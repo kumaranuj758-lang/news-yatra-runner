@@ -34,8 +34,8 @@ const GENRE_HI={
   'Horror / Paranormal':['डर और रहस्य','उस रात का राज'],
   'Suspense / Mystery':['रहस्य','छिपा हुआ सच'],
   'Emotional / Family':['परिवार','रिश्तों की ताकत'],
-  'Inspirational / Struggle-to-Success':['हौसले की कहानी','मेहनत का फल'],
-  'Social / Twist Ending':['समाज की कहानी','एक अनोखा मोड़']
+  'Inspirational / Struggle-to-Success':['हौसला','मेहनत का फल'],
+  'Social / Twist Ending':['समाज','एक अनोखा मोड़']
 };
 const LOCAL_FLAVOR={
   'Dhanbad|Hirapur':'रिहायशी गलियाँ, छोटी दुकानें, कॉलेज रोड और शाम की आम आवाजाही; यहाँ कोयला खदान का दृश्य न जोड़ें।',
