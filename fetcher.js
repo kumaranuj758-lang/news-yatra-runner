@@ -221,6 +221,18 @@ export async function fetchTrendingByCategory(category) {
 // Balanced publication rotation buckets. All candidates come from Google News
 // publisher RSS feeds; the YouTube creator-channel RSS source is intentionally
 // excluded from publication selection.
+export const MAX_AGE_HOURS = 5;
+export const PREFERRED_MAX_AGE_HOURS = 4;
+
+export function articleAgeMinutes(item, now = Date.now()) {
+  const rawTimestamp = item?.pubDate || item?.isoDate || item?.publishedAt || item?.date;
+  const publishedAt = Date.parse(rawTimestamp || '');
+  if (!Number.isFinite(publishedAt)) return null;
+  const ageMinutes = Math.floor((now - publishedAt) / 60000);
+  if (ageMinutes < 0 || ageMinutes > MAX_AGE_HOURS * 60) return null;
+  return ageMinutes;
+}
+
 export const ROTATION_BUCKETS = [
   'Entertainment & High-TRP',
   'Viral & Trending India',
