@@ -23,8 +23,14 @@ export async function generateAiImage({title,location='',mood='editorial news'})
   return {buffer:await sharp(Buffer.from(bytes,'base64')).resize(1280,720,{fit:'cover'}).jpeg({quality:92}).toBuffer(),source:'Gemini image generation'};
  }catch(e){console.warn('[AI image] generation unavailable; using clean editorial fallback:',e.message);}}
  else console.warn('[AI image] GEMINI_IMAGE_API_KEY/GEMINI_API_KEY missing; using clean editorial fallback.');
- const hit=await findWikimediaImage(title+' '+location);
- const r=await fetch(hit.url,{headers:{'User-Agent':UA},signal:AbortSignal.timeout(25000)});
- if(!r.ok)throw new Error('Editorial fallback download HTTP '+r.status);
- return {buffer:await sharp(Buffer.from(await r.arrayBuffer())).resize(1280,720,{fit:'cover'}).jpeg({quality:92}).toBuffer(),source:hit.source,url:hit.url};
+ let hit;try{hit=await findWikimediaImage(title+' '+location);}catch(e){console.warn('[AI image] Wikimedia search unavailable; using licensed stock fallback.');}
+ if(hit){const r=await fetch(hit.url,{headers:{'User-Agent':UA},signal:AbortSignal.timeout(25000)});if(r.ok)return {buffer:await sharp(Buffer.from(await r.arrayBuffer())).resize(1280,720,{fit:'cover'}).jpeg({quality:92}).toBuffer(),source:hit.source,url:hit.url};}
+ const text=(title+' '+mood).toLowerCase();
+ const id=/horror|misty|shadow|रहस्य|डरावनी/.test(text)?'photo-1509248961158-e54f6934749c':/love|romantic|प्रेम|रिश्त/.test(text)?'photo-1522673607200-164d1b6ce486':/job|office|exam|भर्ती|नौकरी/.test(text)?'photo-1454165804606-c3d57bc86b40':/phone|mobile|gadget/.test(text)?'photo-1511707171634-5f897ff02aa9':/car|auto|vehicle|गाड़ी/.test(text)?'photo-1492144534655-ae79c964c9d7':'photo-1519608487953-e999c86e7455';
+ const url='https://images.unsplash.com/'+id+'?auto=format&fit=crop&w=1280&h=720&q=88';
+ const stock=await fetch(url,{headers:{'User-Agent':UA,'Accept':'image/avif,image/webp,image/*'},signal:AbortSignal.timeout(25000)});
+ if(!stock.ok)throw new Error('Editorial stock fallback HTTP '+stock.status);
+ const buffer=Buffer.from(await stock.arrayBuffer());const meta=await sharp(buffer).metadata();
+ if((meta.width||0)<600||(meta.height||0)<330)throw new Error('Editorial fallback image dimensions invalid');
+ return {buffer:await sharp(buffer).resize(1280,720,{fit:'cover'}).jpeg({quality:92}).toBuffer(),source:'Unsplash editorial stock',url:stock.url,width:meta.width,height:meta.height};
 }
