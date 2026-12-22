@@ -252,6 +252,7 @@ async function main() {
       }
       modeLog.push({
         link: item.link,
+        trendTopicKey: item.trendTopicKey || null,
         title: article.headline,
         rotationBucket: itemBucket,
         postUrl: post.url,
