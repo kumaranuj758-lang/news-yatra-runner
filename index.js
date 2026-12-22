@@ -130,6 +130,12 @@ async function main() {
         category: verifiedCat
       }, history, 'ny');
       let imageUrl = imgResult.url;
+      const articleSourceImageUrl = imgResult.articleSourceUrls?.[0] || null;
+      if (articleSourceImageUrl) {
+        console.log(`[Feed image] Selected validated article-owned image: ${articleSourceImageUrl}`);
+      } else {
+        console.warn('[Feed image] No verified article-owned image is available; Feed photo publishing will fail closed rather than use a random replacement.');
+      }
 
       const entityPhotos = [];
       for (const ent of article.entities || []) {
@@ -195,7 +201,7 @@ async function main() {
 
       try {
         const fbRes = publishMode === 'post'
-          ? await publishToFacebookFeed(article, imageUrl, post.url, selectedBucket)
+          ? await publishToFacebookFeed(article, articleSourceImageUrl, post.url, selectedBucket)
           : await publishToFacebook(article, imageUrl, post.url);
         if (fbRes?.type === 'reel') {
           console.log(`[Facebook Reel] published: video_id=${fbRes.videoId} video_state=PUBLISHED success=true`);
