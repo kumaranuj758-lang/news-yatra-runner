@@ -139,9 +139,38 @@ export async function getTrendingNews() {
   ]);
 
   const combined = [...ytItems, ...gnItems];
-  // Sort by viral velocity descending
-  combined.sort((a, b) => b.velocity - a.velocity);
-  return combined;
+  return prioritizeNewsStories(combined);
+}
+
+const ENTERTAINMENT_QUERIES = [
+  '"Bigg Boss" OR "बिग बॉस" OR बिगबॉस OR eviction OR "Weekend Ka Vaar"',
+  'Bollywood OR बॉलीवुड OR OTT OR "box office" OR "बॉक्स ऑफिस" OR "web series" OR casting',
+  '"Rise and Fall" OR "Khatron Ke Khiladi" OR "Indian Idol" OR "खतरों के खिलाड़ी" OR "इंडियन आइडल" OR "reality show"'
+];
+
+const HIGH_TRP_PATTERNS = [
+  { name: 'Bigg Boss', score: 140, pattern: /bigg\s*boss|बिग\s*बॉस|बिगबॉस|weekend\s*ka\s*vaar|वीकेंड\s*का\s*वार|wild\s*card|evict/i },
+  { name: 'Reality TV', score: 110, pattern: /rise\s*and\s*fall|khatron\s*ke\s*khiladi|indian\s*idol|reality\s*show|खतरों\s*के\s*खिलाड़ी|इंडियन\s*आइडल|रियलिटी\s*शो/i },
+  { name: 'Bollywood / OTT', score: 85, pattern: /bollywood|बॉलीवुड|ott|box\s*office|बॉक्स\s*ऑफिस|web\s*series|वेब\s*सीरीज़|casting|कास्टिंग|actor|अभिनेता|actress|अभिनेत्री/i }
+];
+
+const DRY_NEWS_PATTERN = /psu|quarterly\s*results?|share\s*market|corporate\s*earnings|सेबी|निफ्टी|सेंसेक्स|तिमाही\s*नतीजे|सरकारी\s*टेंडर/i;
+
+export function newsPriorityScore(item) {
+  const text = `${item.title || ''} ${item.snippet || ''}`;
+  let score = 0;
+  for (const topic of HIGH_TRP_PATTERNS) {
+    if (topic.pattern.test(text)) score += topic.score;
+  }
+  if (item.category === 'मनोरंजन') score += 25;
+  if (DRY_NEWS_PATTERN.test(text) && score < 50) score -= 60;
+  return score;
+}
+
+export function prioritizeNewsStories(items) {
+  return [...items]
+    .map((item) => ({ ...item, priorityScore: newsPriorityScore(item) }))
+    .sort((a, b) => b.priorityScore - a.priorityScore || (b.velocity || 0) - (a.velocity || 0));
 }
 
 export const CATEGORY_FEEDS = {
@@ -158,23 +187,33 @@ export const CATEGORY_FEEDS = {
 };
 
 export async function fetchTrendingByCategory(category) {
-  const url = CATEGORY_FEEDS[category] || CONFIG.GOOGLE_NEWS_RSS;
-  try {
-    const feed = await parser.parseURL(url);
-    return (feed.items || []).slice(0, 10).map((entry) => ({
-      source: `Google News (${category})`,
-      type: 'rss',
-      category,
-      title: entry.title,
-      link: entry.link,
-      pubDate: entry.pubDate || entry.isoDate,
-      views: 0,
-      velocity: 100,
-      snippet: entry.contentSnippet || entry.content || '',
-      sourceImageUrl: extractRssImage(entry)
-    }));
-  } catch (err) {
-    console.warn(`[Category Fetch] Failed for ${category}:`, err.message);
-    return [];
-  }
+  const urls = category === 'मनोरंजन'
+    ? ENTERTAINMENT_QUERIES.map((query) => `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=hi&gl=IN&ceid=IN:hi`)
+    : [CATEGORY_FEEDS[category] || CONFIG.GOOGLE_NEWS_RSS];
+  const feeds = await Promise.all(urls.map(async (url) => {
+    try {
+      return await parser.parseURL(url);
+    } catch (err) {
+      console.warn(`[Category Fetch] Failed for ${category}:`, err.message);
+      return { items: [] };
+    }
+  }));
+  const seen = new Set();
+  const items = feeds.flatMap((feed) => feed.items || []).filter((entry) => {
+    if (!entry.link || seen.has(entry.link)) return false;
+    seen.add(entry.link);
+    return true;
+  }).map((entry) => ({
+    source: `Google News (${category})`,
+    type: 'rss',
+    category,
+    title: entry.title,
+    link: entry.link,
+    pubDate: entry.pubDate || entry.isoDate,
+    views: 0,
+    velocity: 100,
+    snippet: entry.contentSnippet || entry.content || '',
+    sourceImageUrl: extractRssImage(entry)
+  }));
+  return prioritizeNewsStories(items);
 }

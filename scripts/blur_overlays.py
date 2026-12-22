@@ -49,17 +49,19 @@ def _corner_boxes(width, height):
     # Small fixed zones catch image logos and stylized marks that OCR misses.
     zone_w = max(24, int(width * 0.12))
     zone_h = max(20, int(height * 0.10))
+    ticker_h = max(32, int(height * 0.16))
     return [
         (0, 0, zone_w, zone_h),
         (width - zone_w, 0, zone_w, zone_h),
         (0, height - zone_h, zone_w, zone_h),
         (width - zone_w, height - zone_h, zone_w, zone_h),
+        (0, height - ticker_h, width, ticker_h),
     ]
 
 
 def _blur_regions(frame, boxes):
     height, width = frame.shape[:2]
-    pad = max(8, int(min(width, height) * 0.012))
+    pad = max(12, int(min(width, height) * 0.012))
     mask = np.zeros((height, width), dtype=np.uint8)
     regions = []
     for x, y, w, h in boxes:
@@ -72,7 +74,7 @@ def _blur_regions(frame, boxes):
             regions.append((left, top, right - left, bottom - top))
     if not regions:
         return frame, 0
-    radius = max(9, (min(width, height) // 45) | 1)
+    radius = max(13, (min(width, height) // 32) | 1)
     blurred = cv2.GaussianBlur(frame, (radius, radius), 0)
     feather = max(3, int(min(width, height) * 0.008))
     soft_mask = cv2.GaussianBlur(mask, (0, 0), feather).astype(np.float32) / 255.0
@@ -91,7 +93,7 @@ def clean_frame(frame, ocr=True):
         if len(lower_text) >= 3:
             boxes.append((0, int(frame.shape[0] * 0.80), frame.shape[1], int(frame.shape[0] * 0.20)))
     cleaned, count = _blur_regions(frame, boxes)
-    return cleaned, len(detected), count - 4
+    return cleaned, len(detected), count - 5
 
 
 def clean_image(source, destination):
@@ -106,6 +108,7 @@ def clean_image(source, destination):
         print(f"[Media cleaner] WARNING: OCR failed for image ({exc}); applied feathered corner fallback.")
     if not cv2.imwrite(destination, cleaned, [cv2.IMWRITE_JPEG_QUALITY, 94]):
         raise RuntimeError("OpenCV could not write the cleaned image")
+    print(f"BLUR_APPLIED: detected_boxes={detected}, fallback_zones=ON, output_path={destination}")
     return 0
 
 
@@ -166,7 +169,8 @@ def clean_video(source, destination):
             os.remove(temp_video)
         except OSError:
             pass
-    print(f"[Media cleaner] Video: frames={frame_no}; sampled OCR boxes={detected_total}; feathered corner zones applied on every frame.")
+    print(f"[Media cleaner] Video: frames={frame_no}; sampled OCR boxes={detected_total}; feathered corner and ticker zones applied on every frame.")
+    print(f"BLUR_APPLIED: detected_boxes={detected_total}, fallback_zones=ON, output_path={destination}")
     return 0
 
 

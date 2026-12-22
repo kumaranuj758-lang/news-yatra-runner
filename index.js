@@ -1,6 +1,6 @@
 import fs from 'fs';
 import { CONFIG } from './config.js';
-import { getTrendingNews, gatherFactsFromGoogleNews, fetchTrendingByCategory } from './fetcher.js';
+import { getTrendingNews, gatherFactsFromGoogleNews, fetchTrendingByCategory, prioritizeNewsStories } from './fetcher.js';
 import { generateHindiArticle, enforceSingleCategory } from './geminiWriter.js';
 import { getBloggerClient, publishToBlogger, buildArticleHtml } from './bloggerPublisher.js';
 import { fetchRecentUsedImages, fetchFourTierImage, fetchEntityPhoto, generateSafeEditorialGraphic, uploadThumbnailToAssets } from './imageHandler.js';
@@ -54,17 +54,28 @@ async function main() {
 
   console.log(`[Rotation] Target category: ${targetCategory} (recent labels: ${Array.from(recentLabels).join(', ')})`);
   const catStories = await fetchTrendingByCategory(targetCategory);
+  const entertainmentStories = targetCategory === 'मनोरंजन'
+    ? catStories
+    : await fetchTrendingByCategory('मनोरंजन');
   const trending = catStories.length ? catStories : await getTrendingNews();
-  const freshCandidates = trending.filter((item) => !publishedLinks.has(item.link));
+  const seenLinks = new Set();
+  const freshCandidates = prioritizeNewsStories([...entertainmentStories, ...trending].filter((item) => {
+    if (!item.link || publishedLinks.has(item.link) || seenLinks.has(item.link)) return false;
+    seenLinks.add(item.link);
+    return true;
+  }));
 
   console.log(`[Fetch] Found ${freshCandidates.length} fresh trending stories.`);
+  if (freshCandidates.length) {
+    console.log(`[Priority] #1 score=${freshCandidates[0].priorityScore} title="${freshCandidates[0].title}" category=${freshCandidates[0].category || 'general'}`);
+  }
   let publishedCount = 0;
   let facebookFailure = null;
 
   for (const item of freshCandidates) {
     if (publishedCount >= CONFIG.MAX_POSTS_PER_RUN) break;
     try {
-      console.log(`\n[Process] "${item.title}" (${item.source}, velocity: ${Math.round(item.velocity)}/min)`);
+      console.log(`\n[Process] "${item.title}" (${item.source}, priority=${item.priorityScore}, velocity: ${Math.round(item.velocity)}/min)`);
       const facts = await gatherFactsFromGoogleNews(item.title);
       const article = await generateHindiArticle(item, facts);
       if (article.skip) {

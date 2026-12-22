@@ -54,6 +54,28 @@ async function readApiJson(response, phase, token) {
   }
 }
 
+async function emergencyBlurZones(imageBuffer) {
+  const normalized = await sharp(imageBuffer, { failOn: 'none' }).rotate().jpeg({ quality: 94 }).toBuffer();
+  const { width, height } = await sharp(normalized).metadata();
+  if (!width || !height) throw new Error('Could not size source image for emergency blur.');
+  const zoneWidth = Math.max(24, Math.round(width * 0.12));
+  const zoneHeight = Math.max(20, Math.round(height * 0.10));
+  const tickerHeight = Math.max(32, Math.round(height * 0.16));
+  const maskSvg = Buffer.from(
+    `<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg"><g fill="white">
+      <rect x="0" y="0" width="${zoneWidth}" height="${zoneHeight}"/>
+      <rect x="${width - zoneWidth}" y="0" width="${zoneWidth}" height="${zoneHeight}"/>
+      <rect x="0" y="${height - zoneHeight}" width="${zoneWidth}" height="${zoneHeight}"/>
+      <rect x="${width - zoneWidth}" y="${height - zoneHeight}" width="${zoneWidth}" height="${zoneHeight}"/>
+      <rect x="0" y="${height - tickerHeight}" width="${width}" height="${tickerHeight}"/>
+    </g></svg>`
+  );
+  const blurred = await sharp(normalized).blur(22).png().toBuffer();
+  const mask = await sharp(maskSvg).blur(10).png().toBuffer();
+  const overlay = await sharp(blurred).composite([{ input: mask, blend: 'dest-in' }]).png().toBuffer();
+  return sharp(normalized).composite([{ input: overlay }]).jpeg({ quality: 94 }).toBuffer();
+}
+
 async function cleanExternalImage(imageBuffer) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'news-yatra-clean-'));
   const inputPath = path.join(directory, 'source.jpg');
@@ -63,14 +85,18 @@ async function cleanExternalImage(imageBuffer) {
     const { stdout } = await execFileAsync('python3', [
       'scripts/blur_overlays.py', 'image', '--input', inputPath, '--output', outputPath
     ], { timeout: 60000, maxBuffer: 1024 * 1024 });
-    if (stdout.trim()) console.log(stdout.trim());
+    if (!stdout.includes('BLUR_APPLIED:')) throw new Error('Cleaner did not confirm a blur pass.');
+    console.log(stdout.trim());
     const details = await stat(outputPath);
     if (!details.size) throw new Error('Cleaner produced an empty image.');
     console.log('[Media cleaner] Using cleaned source image before Reel framing and headline overlay.');
     return await readFile(outputPath);
   } catch (error) {
-    console.warn(`[Media cleaner] WARNING: cleaning failed; continuing with the original source image. Reason: ${error.message}`);
-    return imageBuffer;
+    console.warn(`[Media cleaner] WARNING: Python cleaner failed; applying guaranteed sharp corner and ticker blur. Reason: ${error.message}`);
+    const fallbackBuffer = await emergencyBlurZones(await readFile(inputPath));
+    await writeFile(outputPath, fallbackBuffer);
+    console.log(`BLUR_APPLIED: detected_boxes=0, fallback_zones=ON, output_path=${outputPath}`);
+    return fallbackBuffer;
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
