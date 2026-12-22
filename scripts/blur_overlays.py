@@ -104,8 +104,8 @@ def clean_image(source, destination):
         cleaned, detected, extras = clean_frame(frame, True)
         print(f"[Media cleaner] Image: OCR boxes={detected}; corner zones=4; extra blurred regions={extras}.")
     except Exception as exc:
-        cleaned, _, _ = clean_frame(frame, False)
-        print(f"[Media cleaner] WARNING: OCR failed for image ({exc}); applied feathered corner fallback.")
+        cleaned, detected, extras = clean_frame(frame, False)
+        print(f"[Media cleaner] WARNING: OCR failed for image ({exc}); applied feathered corner and ticker fallback.")
     if not cv2.imwrite(destination, cleaned, [cv2.IMWRITE_JPEG_QUALITY, 94]):
         raise RuntimeError("OpenCV could not write the cleaned image")
     print(f"BLUR_APPLIED: detected_boxes={detected}, fallback_zones=ON, output_path={destination}")
