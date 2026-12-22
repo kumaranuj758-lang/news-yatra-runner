@@ -74,7 +74,7 @@ async function main() {
   const freshCandidates = [];
 
   const trendsOnly = process.env.TREND_MODE === 'only';
-  const normalizedTopic = (value = '') => String(value).toLocaleLowerCase('en-IN').normalize('NFKC').replace(/[^\\p{L}\\p{N}]+/gu, '');
+  const normalizedTopic = (value = '') => String(value).toLocaleLowerCase('en-IN').normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, '');
   const publishedTrendKeys = new Set(publishedLog.flatMap((row) => [row.trendTopicKey, normalizedTopic(row.title)]).filter(Boolean));
 
   if (!trendsOnly) {
