@@ -1,4 +1,5 @@
 import sharp from 'sharp';
+import { renderFeedBannerJpeg, renderReelTextOverlay } from './mediaRenderer.js';
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -109,22 +110,19 @@ async function cleanExternalImage(imageBuffer) {
 async function createReelVideo(imageBuffer, headline) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'news-yatra-reel-'));
   const imagePath = path.join(directory, 'image.jpg');
-  const headlinePath = path.join(directory, 'headline.txt');
+  const overlayPath = path.join(directory, 'headline-overlay.png');
   const videoPath = path.join(directory, 'news-yatra-reel.mp4');
   try {
     await sharp(imageBuffer, { failOn: 'none' }).rotate().jpeg({ quality: 90 }).toFile(imagePath);
-    await writeFile(headlinePath, reelHeadline(headline), 'utf8');
-    const filters = [
-      'scale=1080:1920:force_original_aspect_ratio=increase',
-      'crop=1080:1920',
-      "zoompan=z='min(zoom+0.0008,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=300:s=1080x1920:fps=25",
-      'drawbox=x=0:y=ih-470:w=iw:h=470:color=black@0.62:t=fill',
-      `drawtext=fontfile=${DEVANAGARI_FONT}:textfile=${headlinePath}:fontcolor=white:fontsize=54:line_spacing=16:x=(w-text_w)/2:y=h-400`
-    ].join(',');
+    const overlayBuffer = await renderReelTextOverlay(headline);
+    await writeFile(overlayPath, overlayBuffer);
+    console.log(`[Facebook Reel] HTML/CSS transparent PNG overlay generated: ${overlayPath}`);
+    const filter = '[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,zoompan=z=\'min(zoom+0.0008,1.08)\':x=\'iw/2-(iw/zoom/2)\':y=\'ih/2-(ih/zoom/2)\':d=300:s=1080x1920:fps=25[bg];[1:v]format=rgba[ov];[bg][ov]overlay=0:0:format=auto,format=yuv420p[outv]';
     await execFileAsync('ffmpeg', [
       '-hide_banner', '-loglevel', 'error', '-y',
       '-loop', '1', '-framerate', '25', '-i', imagePath,
-      '-vf', filters, '-frames:v', '300',
+      '-loop', '1', '-framerate', '25', '-i', overlayPath,
+      '-filter_complex', filter, '-map', '[outv]', '-frames:v', '300',
       '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23',
       '-pix_fmt', 'yuv420p', '-movflags', '+faststart', videoPath
     ], { timeout: 120000, maxBuffer: 1024 * 1024 });
@@ -203,7 +201,7 @@ async function publishReel(pageId, accessToken, videoPath, article, caption) {
   return { type: 'reel', videoId, success: true, videoState: 'PUBLISHED' };
 }
 
-export async function publishToFacebookFeed(article, imageUrl, bloggerUrl) {
+export async function publishToFacebookFeed(article, imageUrl, bloggerUrl, bucket) {
   const pageId = process.env.FB_PAGE_ID;
   const accessToken = process.env.FB_PAGE_ACCESS_TOKEN;
   if (!pageId || !accessToken) throw new Error('[Facebook Feed] FB_PAGE_ID or FB_PAGE_ACCESS_TOKEN is not configured.');
@@ -214,56 +212,17 @@ export async function publishToFacebookFeed(article, imageUrl, bloggerUrl) {
   if (!response.ok) throw new Error(`[Facebook Feed] Image download failed HTTP ${response.status}.`);
   const rawImage = Buffer.from(await response.arrayBuffer());
   const cleanedImageBuffer = await cleanExternalImage(rawImage);
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'news-yatra-post-'));
-  const bannerPath = path.join(directory, 'post-banner.jpg');
+  const rendered = await renderFeedBannerJpeg(cleanedImageBuffer, article, bucket);
+  const categoryTag = String(article.primaryCategory || 'IndiaNews').replace(/[^A-Za-z0-9\\u0900-\\u097F_]+/g, '') || 'IndiaNews';
   try {
-    const bullets = (article.sections || [])
-      .map((section) => section.heading || section.body || '')
-      .filter(Boolean)
-      .slice(0, 3);
-    while (bullets.length < 2) bullets.push(article.lead || 'पूरी खबर और अहम अपडेट पढ़ें');
-    const clean = (value) => String(value || '').replace(/[&<>"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[char]));
-    const wrap = (value, limit, maxLines = 2) => {
-      const words = String(value || '').replace(/\s+/g, ' ').trim().split(' ');
-      const lines = [];
-      let line = '';
-      for (const word of words) {
-        const next = line ? `${line} ${word}` : word;
-        if ([...next].length <= limit || !line) line = next;
-        else { lines.push(line); line = word; if (lines.length >= maxLines - 1) break; }
-      }
-      if (line && lines.length < maxLines) lines.push(line);
-      return lines;
-    };
-    const headlineLines = wrap(article.headline, 28, 3);
-    const headlineSvg = headlineLines.map((line, i) => `<text x="58" y="${798 + i * 78}" font-family="Noto Sans Devanagari, sans-serif" font-size="58" font-weight="900" fill="#fff">${clean(line)}</text>`).join('');
-    const bulletSvg = bullets.map((bullet, i) => {
-      const line = wrap(bullet, 53, 1)[0] || '';
-      return `<text x="68" y="${1040 + i * 74}" font-family="Noto Sans Devanagari, sans-serif" font-size="30" font-weight="700" fill="#e5e7eb">• ${clean(line)}</text>`;
-    }).join('');
-    const category = clean(article.primaryCategory || article.category || 'देश');
-    const categoryTag = String(article.primaryCategory || article.category || 'IndiaNews').replace(/[^A-Za-z0-9\\u0900-\\u097F_]+/g, '') || 'IndiaNews';
-    const overlay = Buffer.from(`<svg width="1080" height="1350" xmlns="http://www.w3.org/2000/svg">
-      <defs><linearGradient id="panel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#111827" stop-opacity=".74"/><stop offset="1" stop-color="#070b14"/></linearGradient></defs>
-      <rect x="0" y="645" width="1080" height="705" fill="url(#panel)"/>
-      <rect x="52" y="52" width="270" height="62" rx="14" fill="#be123c"/>
-      <text x="187" y="93" text-anchor="middle" font-family="Arial" font-size="27" font-weight="900" fill="#fff">NEWS YATRA</text>
-      <text x="58" y="725" font-family="Noto Sans Devanagari, sans-serif" font-size="27" font-weight="800" fill="#fda4af">${category}</text>
-      ${headlineSvg}${bulletSvg}
-      <text x="58" y="1262" font-family="Arial" font-size="24" font-weight="800" fill="#fda4af">#NewsYatra #${clean(categoryTag)} #HindiNews</text>
-      <text x="58" y="1310" font-family="Arial" font-size="21" font-weight="700" fill="#cbd5e1">newsyatraofficial.blogspot.com</text>
-    </svg>`);
-    await sharp(cleanedImageBuffer, { failOn: 'none' })
-      .rotate().resize(1080, 1350, { fit: 'cover', position: 'attention' })
-      .composite([{ input: overlay }]).jpeg({ quality: 90, mozjpeg: true }).toFile(bannerPath);
-    console.log(`[Facebook Feed] Banner generated: 1080x1350, ${bannerPath}`);
-    const bannerBuffer = await readFile(bannerPath);
+    console.log(`[Facebook Feed] Banner generated: 1080x1350, ${rendered.bannerPath}`);
+    const bannerBuffer = await readFile(rendered.bannerPath);
     const caption = [
       article.headline,
-      article.lead ? String(article.lead).split(/\s+/).slice(0, 35).join(' ') : '',
+      article.lead ? String(article.lead).split(/\\s+/).slice(0, 35).join(' ') : '',
       `#NewsYatra #${categoryTag} #HindiNews`,
       bloggerUrl ? `पूरी खबर पढ़ें: ${bloggerUrl}` : ''
-    ].filter(Boolean).join('\n\n');
+    ].filter(Boolean).join('\\n\\n');
     const form = new FormData();
     form.append('source', new Blob([bannerBuffer], { type: 'image/jpeg' }), 'post-banner.jpg');
     form.append('caption', caption);
@@ -273,7 +232,7 @@ export async function publishToFacebookFeed(article, imageUrl, bloggerUrl) {
     if (!result.id && !result.post_id) throw new Error('[Facebook Feed] Banner upload returned no post ID.');
     return { type: 'feed-post', id: result.post_id || result.id };
   } finally {
-    await rm(directory, { recursive: true, force: true });
+    await rm(rendered.directory, { recursive: true, force: true });
   }
 }
 
