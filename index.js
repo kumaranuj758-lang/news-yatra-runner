@@ -1,6 +1,6 @@
 import fs from 'fs';
 import { CONFIG } from './config.js';
-import { articleAgeMinutes, gatherFactsFromGoogleNews, fetchStoriesByRotationBucket, prioritizeNewsStories, ROTATION_BUCKETS, PREFERRED_MAX_AGE_HOURS, MAX_AGE_HOURS } from './fetcher.js';
+import { articleAgeMinutes, gatherFactsFromGoogleNews, fetchStoriesByRotationBucket, prioritizeNewsStories, ROTATION_BUCKETS, PREFERRED_MAX_AGE_HOURS, MAX_AGE_HOURS, fetchGoogleTrendsIndia } from './fetcher.js';
 import { generateHindiArticle, enforceSingleCategory } from './geminiWriter.js';
 import { getBloggerClient, publishToBlogger, buildArticleHtml } from './bloggerPublisher.js';
 import { fetchRecentUsedImages, fetchFourTierImage, fetchEntityPhoto, generateSafeEditorialGraphic, uploadThumbnailToAssets } from './imageHandler.js';
@@ -73,23 +73,41 @@ async function main() {
   let selectedBucket = null;
   const freshCandidates = [];
 
-  for (let offset = 0; offset < ROTATION_BUCKETS.length; offset += 1) {
-    const bucket = ROTATION_BUCKETS[(startBucketIndex + offset) % ROTATION_BUCKETS.length];
-    const bucketLinks = new Set();
-    const bucketItems = await fetchStoriesByRotationBucket(bucket);
-    const bucketFresh = bucketItems.filter((item) => {
-      if (!item.link || publishedLinks.has(item.link) || bucketLinks.has(item.link)) return false;
-      bucketLinks.add(item.link);
-      const ageMinutes = articleAgeMinutes(item);
-      return ageMinutes !== null && belongsToPublishMode(item.link, publishMode);
-    }).map((item) => ({ ...item, ageMinutes: articleAgeMinutes(item) }));
-    if (bucketFresh.length) {
-      if (!selectedBucket) selectedBucket = bucket;
-      const preferredFresh = bucketFresh.filter((item) => item.ageMinutes <= PREFERRED_MAX_AGE_HOURS * 60);
-      const ranked = prioritizeNewsStories(preferredFresh.length ? preferredFresh : bucketFresh);
-      freshCandidates.push(...ranked.map((item) => ({ ...item, rotationBucket: bucket })));
-    } else {
-      console.log(`[Rotation] No fresh unseen RSS articles within ${MAX_AGE_HOURS} hours for bucket: ${bucket}`);
+  const trendsOnly = process.env.TREND_MODE === 'only';
+  const normalizedTopic = (value = '') => String(value).toLocaleLowerCase('en-IN').normalize('NFKC').replace(/[^\\p{L}\\p{N}]+/gu, '');
+  const publishedTrendKeys = new Set(publishedLog.flatMap((row) => [row.trendTopicKey, normalizedTopic(row.title)]).filter(Boolean));
+
+  if (!trendsOnly) {
+    for (let offset = 0; offset < ROTATION_BUCKETS.length; offset += 1) {
+      const bucket = ROTATION_BUCKETS[(startBucketIndex + offset) % ROTATION_BUCKETS.length];
+      const bucketLinks = new Set();
+      const bucketItems = await fetchStoriesByRotationBucket(bucket);
+      const bucketFresh = bucketItems.filter((item) => {
+        if (!item.link || publishedLinks.has(item.link) || bucketLinks.has(item.link)) return false;
+        bucketLinks.add(item.link);
+        const ageMinutes = articleAgeMinutes(item);
+        return ageMinutes !== null && belongsToPublishMode(item.link, publishMode);
+      }).map((item) => ({ ...item, ageMinutes: articleAgeMinutes(item) }));
+      if (bucketFresh.length) {
+        if (!selectedBucket) selectedBucket = bucket;
+        const preferredFresh = bucketFresh.filter((item) => item.ageMinutes <= PREFERRED_MAX_AGE_HOURS * 60);
+        const ranked = prioritizeNewsStories(preferredFresh.length ? preferredFresh : bucketFresh);
+        freshCandidates.push(...ranked.map((item) => ({ ...item, rotationBucket: bucket })));
+      } else {
+        console.log(`[Rotation] No fresh unseen RSS articles within ${MAX_AGE_HOURS} hours for bucket: ${bucket}`);
+      }
+    }
+  }
+
+  if (trendsOnly || !freshCandidates.length) {
+    const trendCandidates = await fetchGoogleTrendsIndia(publishedTrendKeys)
+      .filter((item) => item.link && !publishedLinks.has(item.link) && (trendsOnly || belongsToPublishMode(item.link, publishMode)));
+    if (trendCandidates.length) {
+      freshCandidates.push(...trendCandidates);
+      selectedBucket = 'Viral & Trending India';
+      console.log('[GOOGLE_TRENDS_SELECTED] source=Google Trends India | topic=' + trendCandidates[0].trendTopic);
+    } else if (trendsOnly) {
+      console.log('[GOOGLE_TRENDS_SKIPPED] no fresh unpublished India trend with a linked publisher report.');
     }
   }
 
@@ -229,7 +247,8 @@ async function main() {
         rotationBucket: itemBucket,
         postUrl: post.url,
         publishMode,
-        publishedAt: new Date().toISOString()
+        publishedAt: new Date().toISOString(),
+        trendTopicKey: item.trendTopicKey || undefined
       });
       saveModeLog(publishMode, modeLog);
       publishedCount += 1;
