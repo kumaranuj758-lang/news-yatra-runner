@@ -51,7 +51,7 @@ async function generateArticle(item, location, genre, title) {
   const j=await r.json();const raw=j.candidates?.[0]?.content?.parts?.map(x=>x.text||'').join('')||'';let a;
   try{a=JSON.parse(raw)}catch{lastError='invalid structured response from '+model;break;}
   const words=JSON.stringify(a).split(/\s+/).length;
-  if(/[A-Za-z]/.test(JSON.stringify(a)){lastError='English/Latin text in generated Hindi response from '+model;if(attempt<2)continue;break;}
+  if(/[A-Za-z]/.test(JSON.stringify(a))){lastError='English/Latin text in generated Hindi response from '+model;if(attempt<2)continue;break;}
   if(kind!=='kahani'||words>=1100||attempt===2)return a;
   lastError='short Kahani response from '+model;
  }catch(e){lastError=e.name==='TimeoutError'?'request timed out for '+model:e.message;if(attempt<2)await new Promise(resolve=>setTimeout(resolve,1500*(attempt+1)));}}}}
