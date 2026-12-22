@@ -168,6 +168,7 @@ export async function publishToFacebookFeed(article, imageUrl, bloggerUrl, bucke
   const pageId = process.env.FB_PAGE_ID;
   const accessToken = process.env.FB_PAGE_ACCESS_TOKEN;
   if (!pageId || !accessToken) throw new Error('[Facebook Feed] FB_PAGE_ID or FB_PAGE_ACCESS_TOKEN is not configured.');
+  if (!imageUrl) throw new Error('[Facebook Feed] No validated article-owned image was available; refusing to publish an unrelated photo.');
   const response = await fetch(imageUrl, {
     headers: { 'User-Agent': USER_AGENT },
     signal: AbortSignal.timeout(30000)
