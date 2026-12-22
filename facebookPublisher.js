@@ -193,14 +193,14 @@ export async function publishToFacebookFeed(prepared, article, bloggerUrl) {
   const accessToken = process.env.FB_PAGE_ACCESS_TOKEN;
   if (!pageId || !accessToken) throw new Error('[Facebook Feed] FB_PAGE_ID or FB_PAGE_ACCESS_TOKEN is not configured.');
   if (!prepared?.rendered?.bannerPath) throw new Error('[Facebook Feed] Banner was not prepared before Blogger publication.');
-  const categoryTag = String(article.primaryCategory || 'IndiaNews').replace(/[^A-Za-z0-9\\u0900-\\u097F_]+/g, '') || 'IndiaNews';
+  const categoryTag = String(article.primaryCategory || 'IndiaNews').replace(/[^A-Za-z0-9\u0900-\u097F_]+/g, '') || 'IndiaNews';
   const bannerBuffer = await readFile(prepared.rendered.bannerPath);
   const caption = [
     article.headline,
-    article.lead ? String(article.lead).split(/\\s+/).slice(0, 35).join(' ') : '',
+    article.lead ? String(article.lead).split(/\s+/).slice(0, 35).join(' ') : '',
     `#NewsYatra #${categoryTag} #HindiNews`,
     bloggerUrl ? `पूरी खबर पढ़ें: ${bloggerUrl}` : ''
-  ].filter(Boolean).join('\\n\\n');
+  ].filter(Boolean).join('\n\n');
   const form = new FormData();
   form.append('source', new Blob([bannerBuffer], { type: 'image/jpeg' }), 'post-banner.jpg');
   form.append('caption', caption);
