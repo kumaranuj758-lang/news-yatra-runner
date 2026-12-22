@@ -61,7 +61,7 @@ def main() -> None:
             break
 
     merged = rows[:10]
-    serialized = json.dumps(merged, indent=2, ensure_ascii=False) + "\\n"
+    serialized = json.dumps(merged, indent=2, ensure_ascii=False) + "\n"
     if not OUT_FILE.is_file() or OUT_FILE.read_text(encoding="utf-8") != serialized:
         OUT_FILE.write_text(serialized, encoding="utf-8")
     print(f"[LIVE_TICKER] Updated at {now_ist.strftime('%Y-%m-%d %H:%M:%S IST')} with {len(merged)} fresh headlines.")
