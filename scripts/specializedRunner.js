@@ -69,6 +69,26 @@ async function cleanAndHost(buffer,title){
  const data=await response.json();return 'https://raw.githubusercontent.com/kumaranuj758-lang/news-yatra-runner/main/'+p+'?v='+data.content.sha;
 }
 async function enhanceBanner(rendered,label){const svg=Buffer.from('<svg width="420" height="72" xmlns="http://www.w3.org/2000/svg"><rect x="4" y="4" width="412" height="64" rx="12" fill="#e11d2e"/><text x="210" y="49" text-anchor="middle" font-family="sans-serif" font-weight="800" font-size="30" fill="#fff">'+esc(label)+'</text></svg>');const banner=await fsp.readFile(rendered.bannerPath);const output=await sharp(banner).composite([{input:svg,left:52,top:48}]).jpeg({quality:92}).toBuffer();await fsp.writeFile(rendered.bannerPath,output);return rendered}
+function generationFailureReason(error){const status=String(error?.message||'').match(/HTTP\\s*\\d{3}/i);return status?status[0].toUpperCase().replace(/\\s+/g,' '):'request failed';}
+function fallbackKahani(location,genre,title){
+ const place=title.split(' की ')[0];
+ const lead='यह काल्पनिक कहानी '+place+' के रोजमर्रा के माहौल से प्रेरित है। एक छोटी गलतफहमी ने दो दोस्तों को अपने रिश्ते और भरोसे पर फिर से सोचने पर मजबूर किया।';
+ return {lead,shortSummary:lead,sections:[
+  {heading:'एक साधारण शाम',body:'शाम को बाजार से लौटते वक्त नीलम ने देखा कि उसके दोस्त अमन का संदेश अब तक नहीं आया। उसने फोन मिलाया, मगर जवाब नहीं मिला। पास की चाय की दुकान पर बैठकर उसने कहा, “आज कुछ ठीक नहीं लग रहा।” उसकी सहेली बोली, “पहले आराम से बात कर, हो सकता है कोई जरूरी काम आ गया हो।”'},
+  {heading:'बातों के बीच की दूरी',body:'अगली सुबह दोनों की मुलाकात रोज वाली गली में हुई। अमन ने नजरें चुराईं तो नीलम ने सीधे पूछा, “तुम मुझसे बात क्यों टाल रहे हो?” अमन कुछ पल चुप रहा। फिर बोला, “मैं नाराज नहीं था, बस तुम्हारी बात का गलत मतलब निकाल बैठा।” दोनों ने बिना ऊंची आवाज किए अपनी-अपनी बात रखी।'},
+  {heading:'छोटा सा सुराग',body:'बातचीत के दौरान उन्हें पता चला कि एक अधूरा संदेश ही गलतफहमी की वजह बना था। नीलम हंसकर बोली, “एक बार पूछ लेते तो इतने दिन खराब नहीं होते।” अमन ने कहा, “अगली बार अंदाजा लगाने से पहले पूछूंगा।” आसपास की रोज की हलचल के बीच दोनों ने तय किया कि भरोसा बनाए रखने के लिए खुलकर बात करेंगे।'},
+  {heading:'भरोसे का जवाब',body:'शाम तक मन की गांठ खुल चुकी थी। कोई बड़ा चमत्कार नहीं हुआ, बस दो लोगों ने ध्यान से एक-दूसरे को सुना। '+genre+' की यह काल्पनिक कहानी याद दिलाती है कि कई बार सबसे मुश्किल मोड़ का हल एक साफ बातचीत में मिल जाता है।'}
+ ],keyTakeaways:['यह कहानी पूरी तरह काल्पनिक है।','गलतफहमी हो तो सीधे और शांति से बात करें।','रिश्तों में भरोसा रोज की छोटी बातों से बनता है।'],faqs:[{q:'क्या कहानी सच्ची घटना पर आधारित है?',a:'नहीं, यह पूरी तरह काल्पनिक है।'},{q:'कहानी की सीख क्या है?',a:'अनुमान लगाने के बजाय खुलकर बात करना।'}],ending:'कहानी के सभी पात्र और घटनाएं काल्पनिक हैं।'};
+}
+function fallbackEvergreen(item,title){
+ const lead=clean(item.contentSnippet||'यह आसान जानकारी वाला संपादकीय लेख है। कीमत, फीचर, नियम और उपलब्धता समय के साथ बदल सकते हैं।');
+ return {lead,shortSummary:lead,sections:[
+  {heading:'पहले अपनी जरूरत समझें',body:'रोजमर्रा के इस्तेमाल, बजट और जरूरी सुविधाओं की सूची बनाएं। केवल विज्ञापन या एक फीचर देखकर फैसला न करें।'},
+  {heading:'तुलना कैसे करें',body:'दो या तीन विकल्पों की कुल लागत, भरोसेमंद उपयोगकर्ता अनुभव, सेवा सुविधा और लंबे समय के खर्च को साथ रखकर देखें।'},
+  {heading:'ताजा जानकारी की जांच',body:'कीमत, स्पेसिफिकेशन, माइलेज, रेंज, गेम अपडेट और उपलब्धता बदल सकती है। किसी भी खरीद या दावे से पहले कंपनी, निर्माता या आधिकारिक सूचना में मौजूदा विवरण जांचें।'},
+  {heading:'आखिरी बात',body:'अपनी जरूरत के हिसाब से विकल्प चुनें और जल्दबाजी से बचें। यह लेख सामान्य मार्गदर्शन है; इसमें किसी खास मॉडल या फीचर का अपुष्ट दावा नहीं किया गया है।'}
+ ],keyTakeaways:['अपनी जरूरत और कुल बजट पहले तय करें।','विकल्पों की जानकारी भरोसेमंद स्रोतों से मिलाएं।','ताजा कीमत और दावों की आधिकारिक पुष्टि करें।'],faqs:[{q:'क्या इसमें कीमत या फीचर की गारंटी है?',a:'नहीं, ताजा जानकारी आधिकारिक स्रोत से जांचें।'},{q:'कौन सा विकल्प बेहतर है?',a:'यह आपकी जरूरत, बजट और उपलब्धता पर निर्भर करता है।'}],ending:'फैसला करने से पहले मौजूदा आधिकारिक जानकारी जरूर देखें।'};
+}
 async function main(){
  const log=readJson('published_posts.json',[]); const used=new Set([...log,...readJson('published_reels.json',[]),...readJson('published_log.json',[])].map(x=>x.link).filter(Boolean));
  let location=null,genre=null,nextState=null,items=[];
@@ -82,7 +102,7 @@ async function main(){
  if(location)console.log('KAHANI_LOCATION='+location.state+' / '+location.city+' / '+location.area+' | GENRE='+genre);
  const article=storyArticle(item,location,genre);article.headline=title;article.primaryCategory=def.label;
  if(kind==='kahani'){article.lead='यह पूरी तरह काल्पनिक कहानी है, जो '+location.city+' के '+location.area+' जैसे परिवेश से प्रेरित है।';article.shortSummary=article.lead;article.sections=[{heading:'एक नई शुरुआत',body:article.lead},{heading:'रिश्तों की परीक्षा',body:'दिन बदलते गए और हर पात्र को एक कठिन फैसला लेना पड़ा। छोटे संवादों और रोजमर्रा की घटनाओं ने कहानी को आगे बढ़ाया।'},{heading:'रहस्य गहराया',body:'एक अनपेक्षित संकेत ने सबकी सोच बदल दी। परिवार ने धैर्य से सच्चाई समझने की कोशिश की।'},{heading:'आखिरी मोड़',body:'अंत में भरोसे और साहस ने मुश्किल का रास्ता खोला। कहानी के सभी पात्र काल्पनिक हैं।'}];}
- const generated=await generateArticle(item,location,genre,title);
+ let generated;try{generated=await generateArticle(item,location,genre,title);}catch(e){if(kind!=='kahani'&&item.creator!=='News Yatra Evergreen Editorial')throw e;const reason=generationFailureReason(e);console.warn('[Text generation] deterministic editorial fallback reason='+reason+' | category='+def.label);generated=kind==='kahani'?fallbackKahani(location,genre,title):fallbackEvergreen(item,title);}
  article.headline=title;article.lead=clean(generated.lead||article.lead);article.shortSummary=clean(generated.shortSummary||article.lead);
  article.sections=(generated.sections||article.sections).map(x=>({heading:clean(x.heading),body:clean(x.body)}));
  if(Array.isArray(generated.table)&&generated.table.length){for(const t of generated.table.slice(0,2)){const cols=(t.columns||[]).slice(0,6);const rows=(t.rows||[]).slice(0,10);const html='<table style="width:100%;border-collapse:collapse" border="1"><thead><tr>'+cols.map(x=>'<th>'+esc(clean(x))+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.slice(0,cols.length).map(x=>'<td>'+esc(clean(x))+'</td>').join('')+'</tr>').join('')+'</tbody></table>';article.sections.push({heading:clean(t.heading||'जरूरी विवरण'),body:html});}}
