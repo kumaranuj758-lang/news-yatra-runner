@@ -10,11 +10,13 @@ const GRAPH_API_VERSION = 'v27.0';
 const USER_AGENT = 'NewsYatra/1.0 (https://newsyatraofficial.blogspot.com)';
 const DEVANAGARI_FONT = '/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf';
 
-function captionFor(article) {
+function captionFor(article, bloggerUrl) {
   const parts = [article.headline];
   if (article.lead) parts.push(article.lead);
   else if (article.sections?.[0]?.body) parts.push(article.sections[0].body);
-  return parts.join('\n\n').split(/\s+/).slice(0, 145).join(' ');
+  const summary = parts.join(' ').split(/\s+/).slice(0, 85).join(' ');
+  const linkLine = bloggerUrl ? `पूरी खबर पढ़ें: ${bloggerUrl}` : '';
+  return [summary, '#NewsYatra #HindiNews #IndiaNews #Reels', linkLine].filter(Boolean).join('\n\n');
 }
 
 function reelHeadline(value, maxLines = 4, maxChars = 23) {
@@ -201,7 +203,7 @@ async function publishReel(pageId, accessToken, videoPath, article, caption) {
   return { type: 'reel', videoId, success: true, videoState: 'PUBLISHED' };
 }
 
-export async function publishToFacebook(article, imageUrl) {
+export async function publishToFacebook(article, imageUrl, bloggerUrl) {
   const pageId = process.env.FB_PAGE_ID;
   const accessToken = process.env.FB_PAGE_ACCESS_TOKEN;
   if (!pageId || !accessToken) {
@@ -215,7 +217,7 @@ export async function publishToFacebook(article, imageUrl) {
   if (!imageResponse.ok) throw new Error(`[Facebook] Image download failed HTTP ${imageResponse.status}.`);
   const imageBuffer = Buffer.from(await imageResponse.arrayBuffer());
   const cleanedImageBuffer = await cleanExternalImage(imageBuffer);
-  const caption = captionFor(article);
+  const caption = captionFor(article, bloggerUrl);
 
   let video;
   try {
