@@ -25,7 +25,10 @@ function extractRssImageCandidates(entry) {
   for (const enclosure of (Array.isArray(enclosures) ? enclosures : [enclosures])) {
     const url = enclosure?.url || enclosure?.$?.url;
     const type = enclosure?.type || enclosure?.$?.type || '';
-    if (url && (/^image\\//i.test(type) || /\\.(?:jpe?g|png|webp)(?:[?#]|$)/i.test(url))) candidates.push(url);
+    const imageType = String(type).toLowerCase().startsWith('image/');
+    const cleanPath = String(url || '').toLowerCase().split(/[?#]/, 1)[0];
+    const imageExtension = ['.jpg', '.jpeg', '.png', '.webp'].some((extension) => cleanPath.endsWith(extension));
+    if (url && (imageType || imageExtension)) candidates.push(url);
   }
   return Array.from(new Set(candidates));
 }
