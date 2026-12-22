@@ -9,7 +9,6 @@ import { promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
 const GRAPH_API_VERSION = 'v27.0';
 const USER_AGENT = 'NewsYatra/1.0 (https://newsyatraofficial.blogspot.com)';
-const DEVANAGARI_FONT = '/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf';
 
 function captionFor(article, bloggerUrl) {
   const parts = [article.headline];
@@ -18,26 +17,6 @@ function captionFor(article, bloggerUrl) {
   const summary = parts.join(' ').split(/\s+/).slice(0, 85).join(' ');
   const linkLine = bloggerUrl ? `पूरी खबर पढ़ें: ${bloggerUrl}` : '';
   return [summary, '#NewsYatra #HindiNews #IndiaNews #Reels', linkLine].filter(Boolean).join('\n\n');
-}
-
-function reelHeadline(value, maxLines = 4, maxChars = 23) {
-  const words = String(value || 'ताजा बड़ी खबर').replace(/[\r\n\t]+/g, ' ').split(/\s+/).filter(Boolean);
-  const lines = [];
-  let line = '';
-  for (const word of words) {
-    const next = line ? `${line} ${word}` : word;
-    if ([...next].length <= maxChars || !line) line = next;
-    else {
-      lines.push(line);
-      line = word;
-      if (lines.length === maxLines - 1) break;
-    }
-  }
-  if (line && lines.length < maxLines) lines.push(line);
-  if (lines.length === maxLines && words.join(' ') !== lines.join(' ')) {
-    lines[maxLines - 1] = `${[...lines[maxLines - 1]].slice(0, maxChars - 1).join('')}…`;
-  }
-  return lines.join('\n');
 }
 
 function safeErrorText(text, token) {
@@ -230,7 +209,18 @@ export async function publishToFacebookFeed(article, imageUrl, bloggerUrl, bucke
     const postResponse = await fetch(`https://graph.facebook.com/${GRAPH_API_VERSION}/${pageId}/photos`, { method: 'POST', body: form });
     const result = await readApiJson(postResponse, 'feed banner publish', accessToken);
     if (!result.id && !result.post_id) throw new Error('[Facebook Feed] Banner upload returned no post ID.');
-    return { type: 'feed-post', id: result.post_id || result.id };
+    const postId = result.post_id || result.id;
+    try {
+      const permalinkRequest = new URL(`https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(postId)}`);
+      permalinkRequest.searchParams.set('fields', 'permalink_url');
+      permalinkRequest.searchParams.set('access_token', accessToken);
+      const permalinkResponse = await fetch(permalinkRequest, { signal: AbortSignal.timeout(15000) });
+      const permalink = await readApiJson(permalinkResponse, 'feed permalink lookup', accessToken);
+      if (permalink.permalink_url) console.log(`[Facebook Feed] Live post URL: ${permalink.permalink_url}`);
+    } catch (error) {
+      console.warn(`[Facebook Feed] Banner published; permalink lookup unavailable: ${error.message}`);
+    }
+    return { type: 'feed-post', id: postId };
   } finally {
     await rm(rendered.directory, { recursive: true, force: true });
   }
