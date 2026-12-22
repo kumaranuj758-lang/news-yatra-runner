@@ -1,0 +1,320 @@
+[
+  {
+    "id": "jharkhand-dhanbad-hirapur",
+    "state": "Jharkhand",
+    "city": "Dhanbad",
+    "area": "Hirapur"
+  },
+  {
+    "id": "jharkhand-dhanbad-bank-more",
+    "state": "Jharkhand",
+    "city": "Dhanbad",
+    "area": "Bank More"
+  },
+  {
+    "id": "jharkhand-dhanbad-saraidhela",
+    "state": "Jharkhand",
+    "city": "Dhanbad",
+    "area": "Saraidhela"
+  },
+  {
+    "id": "jharkhand-dhanbad-jharia",
+    "state": "Jharkhand",
+    "city": "Dhanbad",
+    "area": "Jharia"
+  },
+  {
+    "id": "jharkhand-dhanbad-govindpur",
+    "state": "Jharkhand",
+    "city": "Dhanbad",
+    "area": "Govindpur"
+  },
+  {
+    "id": "jharkhand-dhanbad-housing-colony",
+    "state": "Jharkhand",
+    "city": "Dhanbad",
+    "area": "Housing Colony"
+  },
+  {
+    "id": "jharkhand-ranchi-lalpur",
+    "state": "Jharkhand",
+    "city": "Ranchi",
+    "area": "Lalpur"
+  },
+  {
+    "id": "jharkhand-ranchi-kanke",
+    "state": "Jharkhand",
+    "city": "Ranchi",
+    "area": "Kanke"
+  },
+  {
+    "id": "jharkhand-ranchi-doranda",
+    "state": "Jharkhand",
+    "city": "Ranchi",
+    "area": "Doranda"
+  },
+  {
+    "id": "jharkhand-ranchi-hindpiri",
+    "state": "Jharkhand",
+    "city": "Ranchi",
+    "area": "Hindpiri"
+  },
+  {
+    "id": "jharkhand-jamshedpur-bistupur",
+    "state": "Jharkhand",
+    "city": "Jamshedpur",
+    "area": "Bistupur"
+  },
+  {
+    "id": "jharkhand-jamshedpur-sakchi",
+    "state": "Jharkhand",
+    "city": "Jamshedpur",
+    "area": "Sakchi"
+  },
+  {
+    "id": "jharkhand-jamshedpur-kadma",
+    "state": "Jharkhand",
+    "city": "Jamshedpur",
+    "area": "Kadma"
+  },
+  {
+    "id": "jharkhand-bokaro-sector-4",
+    "state": "Jharkhand",
+    "city": "Bokaro",
+    "area": "Sector 4"
+  },
+  {
+    "id": "jharkhand-bokaro-chas",
+    "state": "Jharkhand",
+    "city": "Bokaro",
+    "area": "Chas"
+  },
+  {
+    "id": "jharkhand-deoghar-tower-chowk",
+    "state": "Jharkhand",
+    "city": "Deoghar",
+    "area": "Tower Chowk"
+  },
+  {
+    "id": "jharkhand-deoghar-jasidih",
+    "state": "Jharkhand",
+    "city": "Deoghar",
+    "area": "Jasidih"
+  },
+  {
+    "id": "jharkhand-hazaribagh-matwari",
+    "state": "Jharkhand",
+    "city": "Hazaribagh",
+    "area": "Matwari"
+  },
+  {
+    "id": "jharkhand-giridih-barganda",
+    "state": "Jharkhand",
+    "city": "Giridih",
+    "area": "Barganda"
+  },
+  {
+    "id": "bihar-patna-kankarbagh",
+    "state": "Bihar",
+    "city": "Patna",
+    "area": "Kankarbagh"
+  },
+  {
+    "id": "bihar-patna-boring-road",
+    "state": "Bihar",
+    "city": "Patna",
+    "area": "Boring Road"
+  },
+  {
+    "id": "bihar-patna-rajendra-nagar",
+    "state": "Bihar",
+    "city": "Patna",
+    "area": "Rajendra Nagar"
+  },
+  {
+    "id": "bihar-patna-danapur",
+    "state": "Bihar",
+    "city": "Patna",
+    "area": "Danapur"
+  },
+  {
+    "id": "bihar-gaya-civil-lines",
+    "state": "Bihar",
+    "city": "Gaya",
+    "area": "Civil Lines"
+  },
+  {
+    "id": "bihar-muzaffarpur-mithanpura",
+    "state": "Bihar",
+    "city": "Muzaffarpur",
+    "area": "Mithanpura"
+  },
+  {
+    "id": "bihar-bhagalpur-adampur",
+    "state": "Bihar",
+    "city": "Bhagalpur",
+    "area": "Adampur"
+  },
+  {
+    "id": "bihar-darbhanga-laheriasarai",
+    "state": "Bihar",
+    "city": "Darbhanga",
+    "area": "Laheriasarai"
+  },
+  {
+    "id": "bihar-purnia-rambagh",
+    "state": "Bihar",
+    "city": "Purnia",
+    "area": "Rambagh"
+  },
+  {
+    "id": "uttar-pradesh-varanasi-lanka",
+    "state": "Uttar Pradesh",
+    "city": "Varanasi",
+    "area": "Lanka"
+  },
+  {
+    "id": "uttar-pradesh-varanasi-godowlia",
+    "state": "Uttar Pradesh",
+    "city": "Varanasi",
+    "area": "Godowlia"
+  },
+  {
+    "id": "uttar-pradesh-varanasi-assi",
+    "state": "Uttar Pradesh",
+    "city": "Varanasi",
+    "area": "Assi"
+  },
+  {
+    "id": "uttar-pradesh-prayagraj-civil-lines",
+    "state": "Uttar Pradesh",
+    "city": "Prayagraj",
+    "area": "Civil Lines"
+  },
+  {
+    "id": "uttar-pradesh-prayagraj-katra",
+    "state": "Uttar Pradesh",
+    "city": "Prayagraj",
+    "area": "Katra"
+  },
+  {
+    "id": "uttar-pradesh-lucknow-gomti-nagar",
+    "state": "Uttar Pradesh",
+    "city": "Lucknow",
+    "area": "Gomti Nagar"
+  },
+  {
+    "id": "uttar-pradesh-lucknow-hazratganj",
+    "state": "Uttar Pradesh",
+    "city": "Lucknow",
+    "area": "Hazratganj"
+  },
+  {
+    "id": "uttar-pradesh-lucknow-aminabad",
+    "state": "Uttar Pradesh",
+    "city": "Lucknow",
+    "area": "Aminabad"
+  },
+  {
+    "id": "uttar-pradesh-kanpur-swaroop-nagar",
+    "state": "Uttar Pradesh",
+    "city": "Kanpur",
+    "area": "Swaroop Nagar"
+  },
+  {
+    "id": "uttar-pradesh-kanpur-kidwai-nagar",
+    "state": "Uttar Pradesh",
+    "city": "Kanpur",
+    "area": "Kidwai Nagar"
+  },
+  {
+    "id": "uttar-pradesh-gorakhpur-golghar",
+    "state": "Uttar Pradesh",
+    "city": "Gorakhpur",
+    "area": "Golghar"
+  },
+  {
+    "id": "uttar-pradesh-agra-sikandra",
+    "state": "Uttar Pradesh",
+    "city": "Agra",
+    "area": "Sikandra"
+  },
+  {
+    "id": "madhya-pradesh-indore-vijay-nagar",
+    "state": "Madhya Pradesh",
+    "city": "Indore",
+    "area": "Vijay Nagar"
+  },
+  {
+    "id": "madhya-pradesh-bhopal-mp-nagar",
+    "state": "Madhya Pradesh",
+    "city": "Bhopal",
+    "area": "MP Nagar"
+  },
+  {
+    "id": "rajasthan-jaipur-malviya-nagar",
+    "state": "Rajasthan",
+    "city": "Jaipur",
+    "area": "Malviya Nagar"
+  },
+  {
+    "id": "rajasthan-kota-talwandi",
+    "state": "Rajasthan",
+    "city": "Kota",
+    "area": "Talwandi"
+  },
+  {
+    "id": "delhi-delhi-laxmi-nagar",
+    "state": "Delhi",
+    "city": "Delhi",
+    "area": "Laxmi Nagar"
+  },
+  {
+    "id": "delhi-delhi-rohini",
+    "state": "Delhi",
+    "city": "Delhi",
+    "area": "Rohini"
+  },
+  {
+    "id": "delhi-delhi-dwarka",
+    "state": "Delhi",
+    "city": "Delhi",
+    "area": "Dwarka"
+  },
+  {
+    "id": "maharashtra-mumbai-dadar",
+    "state": "Maharashtra",
+    "city": "Mumbai",
+    "area": "Dadar"
+  },
+  {
+    "id": "maharashtra-mumbai-borivali",
+    "state": "Maharashtra",
+    "city": "Mumbai",
+    "area": "Borivali"
+  },
+  {
+    "id": "maharashtra-pune-kothrud",
+    "state": "Maharashtra",
+    "city": "Pune",
+    "area": "Kothrud"
+  },
+  {
+    "id": "west-bengal-kolkata-howrah",
+    "state": "West Bengal",
+    "city": "Kolkata",
+    "area": "Howrah"
+  },
+  {
+    "id": "west-bengal-kolkata-salt-lake",
+    "state": "West Bengal",
+    "city": "Kolkata",
+    "area": "Salt Lake"
+  },
+  {
+    "id": "west-bengal-kolkata-new-town",
+    "state": "West Bengal",
+    "city": "Kolkata",
+    "area": "New Town"
+  }
+]
