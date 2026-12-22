@@ -12,7 +12,7 @@ concurrency:
 jobs:
   publish-post:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: write
 
@@ -37,6 +37,11 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      - name: Install Playwright and Chromium for Hindi overlays
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
       - name: Check cross-repository asset upload credential
         env:
           GH_ASSETS_TOKEN: ${{ secrets.GH_ASSETS_TOKEN }}
@@ -46,6 +51,9 @@ jobs:
           else
             echo "GH_ASSETS_TOKEN is configured; cross-repository uploads will be attempted."
           fi
+
+      - name: Render and verify Hindi banner smoke sample
+        run: node scripts/render-banner-smoke.js
 
       - name: Run Hindi Viral News Portal (Post mode)
         env:
