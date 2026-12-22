@@ -1,4 +1,4 @@
-name: Hourly Hindi Viral News Publisher
+name: News Yatra Reels (90 min)
 
 on:
   schedule:
@@ -8,7 +8,7 @@ on:
   workflow_dispatch: # Manual trigger ke liye
 
 concurrency:
-  group: news-yatra-main-writer
+  group: news-yatra-reels
   cancel-in-progress: false
 
 jobs:
@@ -49,7 +49,7 @@ jobs:
             echo "GH_ASSETS_TOKEN is configured; cross-repository uploads will be attempted."
           fi
 
-      - name: Run Hindi Viral News Portal
+      - name: Run Hindi Viral News Portal (Reel mode)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
@@ -62,18 +62,22 @@ jobs:
           FB_PAGE_ACCESS_TOKEN: ${{ secrets.FB_PAGE_ACCESS_TOKEN }}
           GH_ASSETS_TOKEN: ${{ secrets.GH_ASSETS_TOKEN }}
           FORCE_RUN: ${{ github.event_name == 'workflow_dispatch' }}
+          PUBLISH_MODE: reel
         run: node index.js
 
-      - name: Commit updated published_log.json
+      - name: Commit Reel history
         if: always() && !cancelled()
         run: |
-          if [ -f published_log.json ]; then
+          if [ -f published_reels.json ]; then
             git config --local user.email "action@github.com"
             git config --local user.name "GitHub Action"
-            git add published_log.json
-            [ -d assets/images ] && git add assets/images/ || true
-            [ -f data/market.json ] && git add data/market.json || true
-            git diff --staged --quiet || git commit -m "Update published_log.json [skip ci]"
-            git pull --rebase origin main
-            git push
+            for attempt in 1 2 3; do
+              git pull --rebase --autostash origin main || { git rebase --abort || true; }
+              git add published_reels.json
+              if git diff --staged --quiet; then exit 0; fi
+              if git push origin HEAD:main; then exit 0; fi
+              sleep 2
+            done
+            echo "Could not push Reel history after retries." >&2
+            exit 1
           fi
