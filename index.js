@@ -7,7 +7,7 @@ import { fetchRecentUsedImages, fetchFourTierImage, fetchEntityPhoto, generateSa
 import { runEditorialApprovalLoop } from './editorialGate.js';
 import { inspectBeforePublish } from './qualityInspector.js';
 import { verifyAndSelfHealLivePost } from './liveVerifier.js';
-import { publishToFacebook } from './facebookPublisher.js';
+import { publishToFacebook, publishToFacebookFeed } from './facebookPublisher.js';
 import { updateMarketJson } from './marketUpdater.js';
 
 function readLogFile(filePath) {
