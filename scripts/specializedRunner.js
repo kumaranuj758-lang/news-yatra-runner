@@ -25,6 +25,7 @@ auto:{label:'Auto',badge:'ऑटो / कारें',feeds:['https://www.autoc
 const def=definitions[kind];if(!def)throw Error('Unsupported workflow kind');
 function readJson(p,fallback){try{return JSON.parse(fs.readFileSync(p,'utf8'))}catch{return fallback}}
 function clean(s=''){return String(s).replace(/<[^>]*>/g,' ').replace(/&nbsp;|&#160;/gi,' ').replace(/&amp;/gi,'&').replace(/\s+/g,' ').trim()}
+function cleanTitle(value=''){return clean(value).replace(/(\p{L}[\p{L}\p{M}]*)(\s+\1)+/giu,'$1').replace(/\s+/g,' ').trim()}
 function esc(s=''){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function age(item){const d=new Date(item.isoDate||item.pubDate||item.published||'');return Number.isFinite(d.getTime())?Math.floor((Date.now()-d.getTime())/60000):null}
 async function parseFeed(url){const r=await fetch(url,{headers:{'User-Agent':'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36 NewsYatra/1.0','Accept':'application/rss+xml, application/atom+xml, application/xml, text/xml, */*','Accept-Language':'hi-IN,hi;q=0.9,en-US;q=0.8'},signal:AbortSignal.timeout(18000)});if(!r.ok)throw new Error('HTTP '+r.status);return parser.parseString(await r.text())}
@@ -50,7 +51,7 @@ async function generateArticle(item, location, genre, title) {
   const j=await r.json();const raw=j.candidates?.[0]?.content?.parts?.map(x=>x.text||'').join('')||'';let a;
   try{a=JSON.parse(raw)}catch{lastError='invalid structured response from '+model;break;}
   const words=JSON.stringify(a).split(/\s+/).length;
-  if(kind!=='kahani'&&/[A-Za-z]/.test(JSON.stringify(a))){lastError='English/Latin text in generated Hindi response from '+model;if(attempt<2)continue;break;}
+  if(/[A-Za-z]/.test(JSON.stringify(a)){lastError='English/Latin text in generated Hindi response from '+model;if(attempt<2)continue;break;}
   if(kind!=='kahani'||words>=1100||attempt===2)return a;
   lastError='short Kahani response from '+model;
  }catch(e){lastError=e.name==='TimeoutError'?'request timed out for '+model:e.message;if(attempt<2)await new Promise(resolve=>setTimeout(resolve,1500*(attempt+1)));}}}}
@@ -106,7 +107,7 @@ async function main(){
  const article=storyArticle(item,location,genre);article.headline=title;article.primaryCategory=def.label;
  if(kind==='kahani'){article.lead='यह पूरी तरह काल्पनिक कहानी है, जो '+location.city+' के '+location.area+' जैसे परिवेश से प्रेरित है।';article.shortSummary=article.lead;article.sections=[{heading:'एक नई शुरुआत',body:article.lead},{heading:'रिश्तों की परीक्षा',body:'दिन बदलते गए और हर पात्र को एक कठिन फैसला लेना पड़ा। छोटे संवादों और रोजमर्रा की घटनाओं ने कहानी को आगे बढ़ाया।'},{heading:'रहस्य गहराया',body:'एक अनपेक्षित संकेत ने सबकी सोच बदल दी। परिवार ने धैर्य से सच्चाई समझने की कोशिश की।'},{heading:'आखिरी मोड़',body:'अंत में भरोसे और साहस ने मुश्किल का रास्ता खोला। कहानी के सभी पात्र काल्पनिक हैं।'}];}
  let generated;try{generated=await generateArticle(item,location,genre,title);}catch(e){if(kind!=='kahani'&&item.creator!=='News Yatra Evergreen Editorial')throw e;const reason=generationFailureReason(e);console.warn('[Text generation] deterministic editorial fallback reason='+reason+' | category='+def.label);generated=kind==='kahani'?fallbackKahani(location,genre,title):fallbackEvergreen(item,title);}
- title=kind==='kahani'?title:clean(generated.headline||title);
+ title=cleanTitle(kind==='kahani'?title:(generated.headline||title));
  article.headline=title;article.lead=clean(generated.lead||article.lead);article.shortSummary=clean(generated.shortSummary||article.lead);
  console.log('SELECTED_CATEGORY='+def.label+' | SELECTED_AGE_MINUTES='+item.ageMinutes+' | SELECTED_TITLE='+title);
  article.sections=(generated.sections||article.sections).map(x=>({heading:clean(x.heading),body:clean(x.body)}));
@@ -119,7 +120,7 @@ async function main(){
  else {const mood=genre?kahaniMood(genre):'realistic editorial public-interest news';image=await generateAiImage({title,location:location?location.city+', '+location.area:'India',mood});console.log('IMAGE_SOURCE='+image.source+(image.url?' | IMAGE_URL='+image.url:'' )+' | IMAGE_DIMENSIONS=1280x720');}
  console.log('IMAGE_SOURCE='+image.source+(image.url?' | IMAGE_URL='+image.url:'' )+' | IMAGE_DIMENSIONS='+(image.width||1280)+'x'+(image.height||720));
  const cleanUrl=await cleanAndHost(image.buffer,title);
- const badgeLabel=kind==='kahani'?'KAHANI · '+kahaniHindiGenre(genre):def.badge;
+ const badgeLabel=kind==='kahani'?'कहानी · '+kahaniHindiGenre(genre):def.badge;
  const prepared=await prepareFacebookFeedBanner(article,cleanUrl,badgeLabel);
  try{
    prepared.rendered=await enhanceBanner(prepared.rendered,badgeLabel);
