@@ -32,7 +32,7 @@ def main() -> None:
     rows = []
     seen = set()
     for item in root.findall(".//item"):
-        title = re.sub(r"\\s+-\\s+[^-]+$", "", (item.findtext("title") or "").strip()).strip()
+        title = re.sub(r"\s+-\s+[^-]+$", "", (item.findtext("title") or "").strip()).strip()
         url = (item.findtext("link") or "").strip()
         pub = (item.findtext("pubDate") or "").strip()
         if not title or not url or re.search(r"notice|admit card|notification|disclaimer", title, re.I):
